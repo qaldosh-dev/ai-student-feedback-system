@@ -216,6 +216,18 @@ npm.cmd run build
 
 The frontend production output is written to `frontend/dist/`. The local Vite proxy is a development convenience; a deployed frontend needs `/api` routed to the backend by its hosting configuration.
 
+## Container deployment
+
+Build the Docker image from the repository root. The image serves the React application and the API on one origin, so the site can use its existing session and CSRF flow. Hosted route refreshes load the React application, while API and asset requests use their usual routes.
+
+```text
+docker build -t student-feedback .
+```
+
+Configure the container with `DB_URL` (a PostgreSQL JDBC URL), `DB_USERNAME`, and `DB_PASSWORD` using the host's secret settings. Use a dedicated database for deployment. Startup applies the Flyway migrations and then starts the application with schema validation and secure session cookies. Expose the service through HTTPS and set `PORT` if the platform supplies a different port.
+
+Mount private persistent storage at `/var/lib/student-feedback` with write access for UID 10001, or set `SCHEDULE_UPLOAD_DIR` to another private persistent directory. Configure the SMTP and Gemini variables above if the deployment will support email verification and live AI. Production accounts and catalog data are provisioned separately. The container image carries the source-derived application and migrations only.
+
 ## Further documentation
 
 - [PostgreSQL setup, migrations, and existing-database adoption](backend/sql/README.md)

@@ -84,13 +84,14 @@ class ReviewCorrectionTest {
         var row = reviews.findById(reviewId).orElseThrow();
         assertEquals(1, reviews.count()); assertEquals(reviewId, row.getId());
         assertEquals(authorId, row.getAuthor().getId()); assertEquals(offeringId, row.getCourseOffering().getId());
-        assertEquals(2, row.getRating()); assertEquals(TERM, row.getAcademicTerm()); assertEquals(createdAt, row.getCreatedAt());
+        assertEquals(TERM, row.getAcademicTerm()); assertEquals(createdAt, row.getCreatedAt());
         assertEquals(1, teachers.count()); assertEquals(1, courses.count()); assertEquals(1, offerings.count());
     }
     void assertUnchanged() {
         assertIdentityUnchanged();
         var status = service.status(EMAIL, reviewId);
         assertEquals(ReviewStatus.NEEDS_CORRECTION, status.status()); assertEquals(ORIGINAL, status.text());
+        assertEquals(2, status.rating());
         assertEquals(2, status.moderationReasons().size()); assertNotNull(status.moderatedAt());
         verifyNoInteractions(provider);
     }
@@ -104,9 +105,73 @@ class ReviewCorrectionTest {
                 .andExpect(jsonPath("$.reviewId").value(reviewId)).andExpect(jsonPath("$.status").value("SUBMITTED"));
         var result = service.status(EMAIL, reviewId);
         assertEquals(ReviewStatus.PUBLISHED, result.status()); assertNotNull(result.moderatedAt());
-        assertTrue(result.moderationReasons().isEmpty()); assertNull(result.text());
+        assertEquals(2, result.rating());
+        assertTrue(result.moderationReasons().isEmpty()); assertEquals("Clear feedback.", result.text());
         assertEquals("Clear feedback.", reviews.findById(reviewId).orElseThrow().getText());
         assertIdentityUnchanged(); verify(provider).moderate("Clear feedback.");
+    }
+    @Test void threeFailedCorrectionsLockTheReviewUntilTheWindowExpires() throws Exception {
+        send(json.writeValueAsString(java.util.Map.of("rating", 5, "text", "  " + ORIGINAL + "  ")))
+                .andExpect(status().isBadRequest());
+        assertUnchanged();
+        assertEquals(3, service.status(EMAIL, reviewId).correctionAttemptsRemaining());
+
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            String text = "Still flagged " + attempt;
+            when(provider.moderate(text)).thenReturn(flag(ModerationCategory.PERSONAL_INSULT));
+            service.correct(EMAIL, reviewId, new CorrectReviewRequest(text));
+            assertEquals(3 - attempt, service.status(EMAIL, reviewId).correctionAttemptsRemaining());
+        }
+        var locked = service.status(EMAIL, reviewId);
+        assertTrue(locked.correctionsAvailableAt().isAfter(Instant.now().plusSeconds(6 * 86400)));
+        send("{\"text\":\"Fourth correction\"}").andExpect(status().isTooManyRequests())
+                .andExpect(header().exists("Retry-After")).andExpect(jsonPath("$.availableAt").isString());
+        verify(provider, never()).moderate("Fourth correction");
+
+        new org.springframework.jdbc.core.JdbcTemplate(dataSource).update(
+                "UPDATE reviews SET corrections_locked_until=? WHERE id=?",
+                java.sql.Timestamp.from(Instant.now().minusSeconds(1)), reviewId);
+        assertEquals(3, service.status(EMAIL, reviewId).correctionAttemptsRemaining());
+        when(provider.moderate("Fourth correction")).thenReturn(accept());
+        send("{\"text\":\"Fourth correction\"}").andExpect(status().isOk());
+        assertEquals(ReviewStatus.PUBLISHED, service.status(EMAIL, reviewId).status());
+        assertEquals(3, service.status(EMAIL, reviewId).correctionAttemptsRemaining());
+    }
+
+    @Test void providerFailureSpendsNoAttemptAndRetryCountsOnce() {
+        when(provider.moderate("Changed text")).thenReturn(null)
+                .thenReturn(flag(ModerationCategory.PERSONAL_INSULT));
+        service.correct(EMAIL, reviewId, new CorrectReviewRequest("Changed text"));
+        var pending = service.status(EMAIL, reviewId);
+        assertEquals(ReviewStatus.SUBMITTED, pending.status());
+        assertEquals(3, pending.correctionAttemptsRemaining());
+
+        new org.springframework.jdbc.core.JdbcTemplate(dataSource).update(
+                "UPDATE reviews SET last_moderation_attempt_at=? WHERE id=?",
+                java.sql.Timestamp.from(Instant.now().minusSeconds(61)), reviewId);
+        service.retryModeration(EMAIL, reviewId);
+        var corrected = service.status(EMAIL, reviewId);
+        assertEquals(ReviewStatus.NEEDS_CORRECTION, corrected.status());
+        assertEquals(2, corrected.correctionAttemptsRemaining());
+        verify(provider, times(2)).moderate("Changed text");
+    }
+
+    @Test void authorCanChangeRatingAndTextTogether() throws Exception {
+        when(provider.moderate("Clear feedback.")).thenReturn(accept());
+        send("{\"rating\":5,\"text\":\"Clear feedback.\"}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.reviewId").value(reviewId));
+        var result = service.status(EMAIL, reviewId);
+        assertEquals(5, result.rating());
+        assertEquals(ReviewStatus.PUBLISHED, result.status());
+        assertEquals("Clear feedback.", reviews.findById(reviewId).orElseThrow().getText());
+        assertIdentityUnchanged();
+        verify(provider).moderate("Clear feedback.");
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"0", "6", "4.5", "\"4\"", "null"})
+    void invalidRatingDoesNotChangeFlaggedReview(String rating) throws Exception {
+        send("{\"rating\":" + rating + ",\"text\":\"Corrected\"}").andExpect(status().isBadRequest());
+        assertUnchanged();
     }
     @Test void secondModerationReplacesOldReasonsAndAllowsAnotherCorrection() {
         when(provider.moderate("Still an insult")).thenReturn(flag(ModerationCategory.PERSONAL_INSULT));
@@ -132,7 +197,7 @@ class ReviewCorrectionTest {
     void missingOrWrongTypeRejected(String body) throws Exception {
         send(body).andExpect(status().isBadRequest()); assertUnchanged();
     }
-    @ParameterizedTest @ValueSource(strings={"userId", "authorId", "rating", "courseOfferingId", "academicTerm", "status", "moderationCategories", "createdAt", "groupSection"})
+    @ParameterizedTest @ValueSource(strings={"userId", "authorId", "courseOfferingId", "academicTerm", "status", "moderationCategories", "createdAt", "groupSection"})
     void extraFieldsCannotChangeProtectedData(String field) throws Exception {
         send(json.writeValueAsString(Map.of("text", "Corrected", field, 99))).andExpect(status().isBadRequest()); assertUnchanged();
     }

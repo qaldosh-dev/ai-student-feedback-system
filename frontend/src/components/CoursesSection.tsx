@@ -1,22 +1,38 @@
 import EmptyState from './EmptyState';
+import type { ReactNode } from 'react';
 import LoadingState from './LoadingState';
-import type { Course } from '../api/catalog';
+import { CatalogFilterBar, CatalogSearchField } from './CatalogFilterBar';
+import type { Course, CourseSort } from '../api/catalog';
 import type { RelationshipContext } from '../pages/relationshipHighlights';
+import type { BrowseReturn } from '../pages/catalogNavigation';
+import { catalogCardId } from '../pages/catalogNavigation';
 import VerifiedRelationships from './VerifiedRelationships';
 import { Link } from 'react-router';
 
 interface CoursesSectionProps {
   courses: Course[];
+  browseReturn?: BrowseReturn;
+  onOpenCard?: (target: BrowseReturn) => void;
+  total?: number;
   relationships?: Map<number, RelationshipContext[]>;
   loading: boolean;
   error: boolean;
+  showEmpty?: boolean;
+  resultStatus?: ReactNode;
+  scheduleFilter?: ReactNode;
   query: string;
+  teacherQuery?: string;
+  onTeacherQueryChange?: (query: string) => void;
+  sort?: CourseSort;
+  onSortChange?: (sort: CourseSort) => void;
   hasActiveSearch: boolean;
   onQueryChange: (query: string) => void;
   onRetry: () => void;
 }
 
-export default function CoursesSection({ courses, relationships, loading, error, query, hasActiveSearch, onQueryChange, onRetry }: CoursesSectionProps) {
+export default function CoursesSection({ courses, browseReturn, onOpenCard, total = courses.length, relationships,
+  loading, error, showEmpty = true, resultStatus, scheduleFilter, query, teacherQuery = '', onTeacherQueryChange,
+  sort = 'DEFAULT', onSortChange, hasActiveSearch, onQueryChange, onRetry }: CoursesSectionProps) {
   return (
     <section id="courses" className="catalog-section" aria-labelledby="courses-title">
       <div className="section-heading">
@@ -24,20 +40,25 @@ export default function CoursesSection({ courses, relationships, loading, error,
           <h2 id="courses-title">Courses</h2>
           <p>Get to know the subjects in the catalog.</p>
         </div>
-        {!loading && !error && <span className="count">{courses.length} courses</span>}
+        {!loading && !error && <span className="count">{total} {total === 1 ? 'course' : 'courses'}</span>}
       </div>
 
-      <div className="section-search">
-        <label htmlFor="course-search">Search courses</label>
-        <input
-          id="course-search"
-          type="search"
-          placeholder="Search course by code or name..."
-          value={query}
-          onChange={(event) => onQueryChange(event.target.value)}
-        />
-      </div>
+      <CatalogFilterBar scheduleFilter={scheduleFilter}>
+        <CatalogSearchField id="course-search" label="Search courses" placeholder="Course code or name"
+          value={query} onChange={onQueryChange} />
+        {onTeacherQueryChange && <CatalogSearchField id="course-teacher-filter" label="Filter by teacher"
+          placeholder="Teacher name" value={teacherQuery} onChange={onTeacherQueryChange} filter />}
+        {onSortChange && <div className="catalog-filter-field catalog-filter-sort">
+          <label htmlFor="course-sort">Sort by</label>
+          <select id="course-sort" value={sort} onChange={event => onSortChange(event.target.value as CourseSort)}>
+            <option value="DEFAULT">Default</option>
+            <option value="REVIEW_COUNT_DESC">Most reviewed</option>
+            <option value="RECENTLY_REVIEWED">Recently reviewed</option>
+          </select>
+        </div>}
+      </CatalogFilterBar>
 
+      {resultStatus}
       {loading ? (
         <LoadingState label="Loading courses…" />
       ) : error ? (
@@ -46,20 +67,29 @@ export default function CoursesSection({ courses, relationships, loading, error,
           <button type="button" onClick={onRetry}>Try again</button>
         </div>
       ) : courses.length === 0 ? (
-        <EmptyState title={hasActiveSearch ? 'No courses found.' : 'No courses in the catalog yet.'}
+        showEmpty && <EmptyState title={hasActiveSearch ? 'No courses found.' : 'No courses in the catalog yet.'}
           description={hasActiveSearch ? 'Try another search or filter.' : 'Check back later for catalog updates.'} />
       ) : (
         <ul className="card-grid course-grid">
-          {courses.map((course) => (
-            <li key={course.id} className={`course-card${relationships?.has(course.id) ? ' has-verified-relationship' : ''}`}>
+          {courses.map((course) => {
+            const verified = relationships?.get(course.id);
+            const target = browseReturn && { ...browseReturn, cardId: course.id };
+            const count = course.publishedReviewCount ?? 0;
+            return <li id={catalogCardId('#courses', course.id)} key={course.id} className={`course-card${verified ? ' has-verified-relationship' : ''}`}>
               <div className="catalog-card-main">
-                <span className="course-code">{course.code}</span>
+                <div className="catalog-course-meta">
+                  <span className="course-code">{course.code}</span>
+                  <span className={`catalog-course-review-count${count ? ' has-feedback' : ''}`}>
+                    {count ? `${count} ${count === 1 ? 'review' : 'reviews'}` : 'No reviews yet'}
+                  </span>
+                </div>
                 <h3>{course.name}</h3>
-                <Link to={`/courses/${course.id}`} className="leave-review-link">View Course</Link>
+                <Link to={`/courses/${course.id}`} state={{ browseReturn: target }} className="leave-review-link"
+                  onClick={() => { if (target) onOpenCard?.(target); }}>View Course</Link>
               </div>
-              <VerifiedRelationships relationships={relationships?.get(course.id)} />
-            </li>
-          ))}
+              <VerifiedRelationships relationships={verified} title={`${course.code} — ${course.name}`} />
+            </li>;
+          })}
         </ul>
       )}
     </section>

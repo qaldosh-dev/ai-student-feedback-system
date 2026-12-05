@@ -28,7 +28,7 @@ public class ReviewEligibilityService {
             // A verified schedule never grants permission to review your own Teacher profile.
             if (owner.getLinkedTeacher() != null && owner.getLinkedTeacher().getId()
                     .equals(row.getCourseOffering().getTeacher().getId())) continue;
-            if (!consistentEvidence(row)) continue;
+            if (!VerifiedCourseService.compatible(row.getSourceEntry(), row.getCourseOffering())) continue;
             var key = new Target(row.getCourseOffering().getId(), row.getSourceEntry().getAcademicTerm());
             groups.computeIfAbsent(key, ignored -> new ArrayList<>()).add(row);
         }
@@ -57,21 +57,6 @@ public class ReviewEligibilityService {
     public void requireReviewEligibility(String authenticatedEmail, Long courseOfferingId, String academicTerm) {
         if (!canReview(authenticatedEmail, courseOfferingId, academicTerm))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "No verified schedule relationship for this target.");
-    }
-
-    private boolean consistentEvidence(VerifiedCourse row) {
-        var entry = row.getSourceEntry();
-        var offering = row.getCourseOffering();
-        if (java.util.stream.Stream.of(entry.getCourseCode(), entry.getCourseName(), entry.getTeacherName(),
-                entry.getGroupSection(), entry.getAcademicTerm()).anyMatch(s -> normalize(s).isEmpty())) return false;
-        // Check only the already-linked evidence for contradictions, not other catalog candidates.
-        return normalize(entry.getCourseCode()).equals(normalize(offering.getCourse().getCode()))
-                && normalize(entry.getCourseName()).equals(normalize(offering.getCourse().getName()))
-                && normalize(entry.getTeacherName()).equals(normalize(offering.getTeacher().getName()));
-    }
-
-    private static String normalize(String value) {
-        return value == null ? "" : value.strip().replaceAll("(?U)\\s+", " ").toLowerCase(Locale.ROOT);
     }
 
     private record Target(Long offeringId, String term) {}

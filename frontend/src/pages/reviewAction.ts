@@ -4,11 +4,12 @@ export function existingReview(reviews: OwnReview[], target: { courseOfferingId:
   return reviews.find(review => review.courseOfferingId === target.courseOfferingId && review.academicTerm === target.academicTerm);
 }
 
-export function reviewAction(review: OwnReview) {
+export function reviewAction(review: Pick<OwnReview, 'reviewId' | 'status'>) {
   switch (review.status) {
-    case 'PUBLISHED': return { label: 'Edit Review', status: 'Published', href: `/student/reviews?edit=${review.reviewId}` };
+    case 'PUBLISHED': return { label: 'Edit Review', status: 'Published', href: `/student/reviews/${review.reviewId}/status?edit=1` };
     case 'NEEDS_CORRECTION': return { label: 'Fix Feedback', status: 'Needs correction', href: `/student/reviews/${review.reviewId}/status` };
-    case 'SUBMITTED': return { label: 'View Status', status: 'Submitted', href: `/student/reviews/${review.reviewId}/status` };
+    case 'REJECTED': return { label: 'View Review', status: 'Rejected', href: `/student/reviews/${review.reviewId}/status` };
+    case 'SUBMITTED': return { label: 'View Review', status: 'Submitted', href: `/student/reviews/${review.reviewId}/status` };
   }
 }
 

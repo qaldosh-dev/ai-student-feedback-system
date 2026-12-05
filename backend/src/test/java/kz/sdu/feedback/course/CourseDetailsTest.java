@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import java.util.Set;
+import java.time.OffsetDateTime;
 import kz.sdu.feedback.FeedbackApplication;
 import kz.sdu.feedback.course.entity.Course;
 import kz.sdu.feedback.course.repository.CourseRepository;
@@ -13,6 +14,9 @@ import kz.sdu.feedback.teacher.entity.Teacher;
 import kz.sdu.feedback.teacher.repository.TeacherRepository;
 import kz.sdu.feedback.offering.entity.CourseOffering;
 import kz.sdu.feedback.offering.repository.CourseOfferingRepository;
+import kz.sdu.feedback.review.entity.Review;
+import kz.sdu.feedback.review.moderation.ModerationResult;
+import kz.sdu.feedback.review.repository.ReviewRepository;
 import kz.sdu.feedback.user.entity.User;
 import kz.sdu.feedback.user.entity.UserRole;
 import kz.sdu.feedback.user.repository.UserRepository;
@@ -23,6 +27,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
@@ -41,6 +46,8 @@ class CourseDetailsTest {
     @Autowired TeacherRepository teachers;
     @Autowired CourseOfferingRepository offerings;
     @Autowired UserRepository users;
+    @Autowired ReviewRepository reviews;
+    @Autowired JdbcTemplate jdbc;
     Long courseId, emptyId, alexId, morganId, sameNameId;
 
     @BeforeEach void setup() {
@@ -65,13 +72,14 @@ class CourseDetailsTest {
         var body = mvc.perform(get("/api/courses/" + courseId)).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         var root = json.readTree(body);
-        assertEquals(Set.of("courseId", "courseCode", "courseName", "teacherOfferings"), root.propertyNames());
+        assertEquals(Set.of("courseId", "courseCode", "courseName", "publishedReviewCount", "teacherOfferings"), root.propertyNames());
         assertEquals(courseId, root.get("courseId").longValue());
         assertEquals("ABC 100", root.get("courseCode").stringValue());
         assertEquals("Alpha Subject", root.get("courseName").stringValue());
         var rows = root.get("teacherOfferings");
         assertEquals(4, rows.size());
-        for (var row : rows) assertEquals(Set.of("teacherId", "teacherName", "academicTerm"), row.propertyNames());
+        assertEquals(0, root.get("publishedReviewCount").longValue());
+        for (var row : rows) assertEquals(Set.of("teacherId", "teacherName", "academicTerm", "averageRating", "publishedReviewCount"), row.propertyNames());
         assertEquals(alexId, rows.get(0).get("teacherId").longValue());
         assertEquals("Alex Person", rows.get(0).get("teacherName").stringValue());
         assertEquals("Spring 2025", rows.get(0).get("academicTerm").stringValue());
@@ -83,11 +91,33 @@ class CourseDetailsTest {
         assertEquals("Morgan Person", rows.get(2).get("teacherName").stringValue());
         assertEquals("Morgan Person", rows.get(3).get("teacherName").stringValue());
         for (String forbidden : new String[]{"Unrelated Person", "Spring 2024", "15-P", "04-N", "private@", "private-hash",
-                "Department", "moodle", "review", "rating", "average", "roles", "linkedTeacher", "schedule", "verifiedCourse"}) {
+                "Department", "moodle", "roles", "linkedTeacher", "schedule", "verifiedCourse"}) {
             assertFalse(body.contains(forbidden), forbidden);
         }
         assertEquals(body, mvc.perform(get("/api/courses/" + courseId)).andReturn().getResponse().getContentAsString());
         assertEquals(7, offerings.count()); assertEquals(4, teachers.count()); assertEquals(3, courses.count());
+    }
+
+    @Test void reviewStatsUsePublishedFeedbackAcrossTermsWithoutDuplicatingCourseTotals() throws Exception {
+        var author = users.saveAndFlush(new User("reviewer@feedback.test", "unused", Set.of(UserRole.STUDENT), true, null));
+        var alexOfferings = offerings.findAll().stream().filter(o -> o.getTeacher().getId().equals(alexId)).toList();
+        var fall = alexOfferings.stream().filter(o -> o.getSemester().equals("Fall 2026")).findFirst().orElseThrow();
+        var spring = alexOfferings.stream().filter(o -> o.getSemester().equals("Spring 2025")).findFirst().orElseThrow();
+        var unrelated = offerings.findAll().stream().filter(o -> !o.getCourse().getId().equals(courseId)).findFirst().orElseThrow();
+        for (var review : java.util.List.of(
+                new Review(author, fall, "2026-2027 1 term", 5, "First feedback"),
+                new Review(author, spring, "2024-2025 2 term", 3, "Second feedback"),
+                new Review(author, unrelated, "Spring 2024", 1, "Another course"))) {
+            review.completeModeration(new ModerationResult(ModerationResult.Decision.ACCEPT, Set.of()));
+            reviews.saveAndFlush(review);
+        }
+        reviews.saveAndFlush(new Review(author, fall, "2025-2026 1 term", 1, "Private pending feedback"));
+        mvc.perform(get("/api/courses/" + courseId)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.publishedReviewCount").value(2))
+                .andExpect(jsonPath("$.teacherOfferings[0].publishedReviewCount").value(2))
+                .andExpect(jsonPath("$.teacherOfferings[1].publishedReviewCount").value(2))
+                .andExpect(jsonPath("$.teacherOfferings[1].averageRating").value(4.0))
+                .andExpect(jsonPath("$.teacherOfferings[2].publishedReviewCount").value(0));
     }
 
     @Test void validCourseWithoutOfferingsReturnsEmptyList() throws Exception {
@@ -118,6 +148,40 @@ class CourseDetailsTest {
         mvc.perform(get("/api/courses").param("q", "xyz").param("teacherQ", "alex"))
                 .andExpect(status().isOk()).andExpect(content().json("[]"));
         mvc.perform(get("/api/teachers").param("courseQ", "abc")).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(3));
+    }
+
+    @Test void catalogSortsByPublishedCountOrLatestPublicationAndKeepsUnreviewedLast() throws Exception {
+        var author = users.saveAndFlush(new User("catalog-reviewer@feedback.test", "unused", Set.of(UserRole.STUDENT), true, null));
+        var alex = offerings.findAll().stream().filter(o -> o.getTeacher().getId().equals(alexId)).findFirst().orElseThrow();
+        var morgan = offerings.findAll().stream().filter(o -> o.getTeacher().getId().equals(morganId)).findFirst().orElseThrow();
+        var other = offerings.findAll().stream().filter(o -> !o.getCourse().getId().equals(courseId)).findFirst().orElseThrow();
+        publish(author, alex, "Fall 2026", "2026-10-01T12:00:00Z");
+        publish(author, morgan, "Spring 2025", "2026-10-02T12:00:00Z");
+        publish(author, other, "Spring 2024", "2026-10-03T12:00:00Z");
+        var privateReview = new Review(author, alex, "Private term", 1, "Unpublished feedback");
+        privateReview.completeModeration(new ModerationResult(ModerationResult.Decision.NEEDS_CORRECTION,
+                Set.of(kz.sdu.feedback.review.moderation.ModerationCategory.PERSONAL_INFORMATION)));
+        reviews.saveAndFlush(privateReview);
+
+        mvc.perform(get("/api/courses").param("sort", "REVIEW_COUNT_DESC"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].code").value("ABC 100"))
+                .andExpect(jsonPath("$[0].publishedReviewCount").value(2))
+                .andExpect(jsonPath("$[1].code").value("XYZ 999")).andExpect(jsonPath("$[1].publishedReviewCount").value(1))
+                .andExpect(jsonPath("$[2].id").value(emptyId)).andExpect(jsonPath("$[2].publishedReviewCount").value(0));
+        mvc.perform(get("/api/courses").param("sort", "RECENTLY_REVIEWED"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].code").value("XYZ 999"))
+                .andExpect(jsonPath("$[1].code").value("ABC 100")).andExpect(jsonPath("$[2].id").value(emptyId));
+        mvc.perform(get("/api/courses").param("q", "alpha").param("teacherQ", "morgan").param("sort", "REVIEW_COUNT_DESC"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].publishedReviewCount").value(2));
+        mvc.perform(get("/api/courses").param("sort", "unsupported")).andExpect(status().isBadRequest());
+    }
+
+    private void publish(User author, CourseOffering offering, String term, String publishedAt) {
+        var review = new Review(author, offering, term, 4, "Synthetic feedback");
+        review.completeModeration(new ModerationResult(ModerationResult.Decision.ACCEPT, Set.of()));
+        var id = reviews.saveAndFlush(review).getId();
+        jdbc.update("update reviews set moderated_at = ? where id = ?", OffsetDateTime.parse(publishedAt), id);
     }
 
     @Test void teacherProfileStillReturnsCourseIdsAndDistinctTermsForNavigation() throws Exception {

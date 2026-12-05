@@ -1,0 +1,105 @@
+.admin-page { gap: 18px; }
+.admin-page > .student-link-button { justify-self: start; }
+.admin-page-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  padding: clamp(16px, 3vw, 26px);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: linear-gradient(115deg, var(--surface) 35%, var(--accent-surface));
+  box-shadow: var(--card-shadow);
+}
+.admin-page-title { flex: 1 1 220px; min-width: 0; }
+.admin-page-title h1 { font-size: clamp(24px, 3.5vw, 38px); line-height: 1.15; letter-spacing: -.035em; }
+.admin-page-title p { margin-top: 6px; color: var(--text-muted); }
+.admin-page-icon.workspace-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 48px;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: var(--primary-bg);
+  color: var(--on-primary);
+  font-size: 24px;
+}
+.admin-panel, .admin-card {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: clamp(14px, 2.5vw, 22px);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
+}
+.admin-card { border-inline-start: 3px solid var(--focus); overflow-wrap: anywhere; }
+.admin-card h2, .admin-panel h2 { font-size: clamp(17px, 2.4vw, 22px); }
+.admin-card h3, .admin-panel h3 { font-size: 15px; }
+.admin-card p, .admin-panel p { line-height: 1.55; }
+.admin-card-header, .admin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.admin-card-header { justify-content: space-between; }
+.admin-actions > span, .admin-muted { color: var(--text-muted); }
+.admin-primary.account-button, .admin-primary.account-button:hover {
+  background: var(--primary-bg);
+  border-color: var(--primary-bg);
+  color: var(--on-primary);
+}
+.admin-primary.account-button:not(:disabled):hover { box-shadow: 0 0 0 2px var(--focus); }
+.admin-danger.account-button { color: var(--danger); border-color: var(--danger-border); }
+.admin-notice, .admin-decision, .admin-review-text {
+  min-width: 0;
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--surface-muted);
+  overflow-wrap: anywhere;
+}
+.admin-notice[data-tone="warning"] { background: var(--warning-bg); color: var(--warning); }
+.admin-notice[data-tone="success"] { background: var(--success-bg); color: var(--success); }
+.admin-notice[data-tone="error"] { background: var(--danger-bg); color: var(--danger); }
+.admin-notice ul { margin-block: 8px; padding-inline-start: 20px; }
+.admin-decision { display: grid; gap: 12px; }
+.admin-decision .section-search, .admin-source .section-search { margin: 0; }
+.admin-decision input, .admin-decision select, .admin-source select { max-width: 100%; width: 100%; }
+.admin-empty { justify-items: center; text-align: center; padding: 32px 18px; }
+.admin-empty p { max-width: 52ch; color: var(--text-muted); }
+.admin-source { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; }
+.admin-source .section-search { flex: 1 1 250px; }
+.admin-source .account-button { min-height: 40px; }
+.admin-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.admin-stats > div { padding: 12px; border-radius: 10px; background: var(--surface-muted); }
+.admin-stats dt { color: var(--text-muted); font-size: 13px; }
+.admin-stats dd { margin: 2px 0 0; font-size: 22px; font-weight: 700; }
+.admin-catalog-results details { padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; }
+.admin-catalog-results summary { cursor: pointer; font-weight: 650; }
+.admin-overview .workspace-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.admin-review-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 5px;
+  justify-self: start;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.admin-review-tabs a { padding: 7px 10px; border-radius: 8px; }
+.admin-review-tabs a[aria-current="page"] { background: var(--accent-surface); text-decoration: none; }
+.admin-card .review-text { color: var(--text); font-weight: 550; }
+@media (max-width: 560px) {
+  .admin-overview .workspace-actions { grid-template-columns: minmax(0, 1fr); }
+  .admin-stats { gap: 5px; }
+  .admin-stats > div { padding: 8px; }
+  .admin-page-heading { gap: 12px; }
+}

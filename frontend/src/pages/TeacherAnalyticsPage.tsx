@@ -1,4 +1,5 @@
 import EmptyState from '../components/EmptyState';
+import teacherFeedbackIllustration from '../assets/teacher-feedback-empty.webp';
 import LoadingState from '../components/LoadingState';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -41,10 +42,10 @@ function Analytics({ query, onSelection }: { query: string; onSelection: (query:
     return () => controller.abort();
   }, [query, attempt, expireSession]);
   return <main id="main" className="container role-area">
-    <Link to="/teacher">Back to Teacher Area</Link>
+    <Link className="student-back-link" to="/teacher"><span aria-hidden="true">←</span> Back to Teacher Area</Link>
     <h1>Teacher Analytics</h1>
     <TeacherAnalyticsContent data={data} loading={loading} error={error} onSelection={onSelection}
-      onRetry={() => { setLoading(true); setData(null); setAttempt(value => value + 1); }} />
+      onRetry={() => { setPrivacyBlocked(false); setLoading(true); setData(null); setAttempt(value => value + 1); }} />
     <TeacherAnalysisSections data={data} loading={loading} error={error}
       privacyBlocked={privacyBlocked} onPrivacyProtected={protectPrivacy} />
   </main>;
@@ -57,14 +58,11 @@ export function TeacherAnalysisSections({ data, loading, error, privacyBlocked, 
   if (loading || error || data?.selectedCourseId == null || data.selectedAcademicTerm == null) return null;
   // Fail closed if eligibility is missing. Each endpoint checks again against current published reviews.
   if (privacyBlocked || data.privacyThresholdMet !== true) return <AnalyticsPrivacyNotice />;
-  return <>
-    <SentimentAnalysis key={`${data.selectedCourseId}:${data.selectedAcademicTerm}`}
-      courseId={data.selectedCourseId} term={data.selectedAcademicTerm} onPrivacyProtected={onPrivacyProtected} />
-    <TopicsAnalysis key={`${data.selectedCourseId}:${data.selectedAcademicTerm}`}
-      courseId={data.selectedCourseId} term={data.selectedAcademicTerm} onPrivacyProtected={onPrivacyProtected} />
-    <SummaryAnalysis key={`${data.selectedCourseId}:${data.selectedAcademicTerm}`}
-      courseId={data.selectedCourseId} term={data.selectedAcademicTerm} onPrivacyProtected={onPrivacyProtected} />
-  </>;
+  return <div className="teacher-analytics-report" key={JSON.stringify([data.selectedCourseId, data.selectedAcademicTerm])}>
+    <SentimentAnalysis courseId={data.selectedCourseId} term={data.selectedAcademicTerm} onPrivacyProtected={onPrivacyProtected} />
+    <SummaryAnalysis courseId={data.selectedCourseId} term={data.selectedAcademicTerm} onPrivacyProtected={onPrivacyProtected} />
+    <TopicsAnalysis courseId={data.selectedCourseId} term={data.selectedAcademicTerm} onPrivacyProtected={onPrivacyProtected} />
+  </div>;
 }
 
 export function TeacherAnalyticsContent({ data, loading, error, onSelection, onRetry }: {
@@ -76,24 +74,29 @@ export function TeacherAnalyticsContent({ data, loading, error, onSelection, onR
     <p>{error}</p><button type="button" onClick={onRetry}>Retry</button>
     <button type="button" onClick={() => onSelection('')}>Reset selection</button>
   </div>;
-  if (!data || data.courses.length === 0) return <EmptyState title="No courses available for analytics." description="Analytics will appear when eligible courses and feedback are available." />;
+  if (!data || data.courses.length === 0) return <EmptyState title="No courses available for analytics."
+    description="Analytics will appear when your courses have enough published feedback."
+    illustration={{ src: teacherFeedbackIllustration }} />;
   const course = data.courses.find(option => option.courseId === data.selectedCourseId);
-  return <>
-    <div className="section-search">
-      <label htmlFor="analytics-course">Course</label>
-      <select id="analytics-course" value={data.selectedCourseId ?? ''} onChange={event => onSelection(analyticsQuery(event.target.value))}>
-        {data.courses.map(option => <option key={option.courseId} value={option.courseId}>{option.courseCode} — {option.courseName}</option>)}
-      </select>
+  return <div className="catalog-filter-bar teacher-analytics-filters" role="group" aria-label="Analytics selection">
+    <div className="catalog-filter-fields">
+      <div className="catalog-filter-field catalog-filter-sort">
+        <label htmlFor="analytics-course">Course</label>
+        <select id="analytics-course" value={data.selectedCourseId ?? ''} onChange={event => onSelection(analyticsQuery(event.target.value))}>
+          {data.courses.map(option => <option key={option.courseId} value={option.courseId}>{option.courseCode} — {option.courseName}</option>)}
+        </select>
+      </div>
+      <div className="catalog-filter-field catalog-filter-sort">
+        <label htmlFor="analytics-term">Academic Term</label>
+        <select id="analytics-term" value={data.selectedAcademicTerm ?? ''}
+          onChange={event => onSelection(analyticsQuery(String(data.selectedCourseId), event.target.value))}>
+          {course?.academicTerms.map(term => <option key={term} value={term}>{term}</option>)}
+        </select>
+      </div>
     </div>
-    <div className="section-search">
-      <label htmlFor="analytics-term">Academic Term</label>
-      <select id="analytics-term" value={data.selectedAcademicTerm ?? ''}
-        onChange={event => onSelection(analyticsQuery(String(data.selectedCourseId), event.target.value))}>
-        {course?.academicTerms.map(term => <option key={term} value={term}>{term}</option>)}
-      </select>
+    <div className="catalog-filter-footer analytics-refresh">
+      <span>Saved analysis updates when published feedback changes.</span>
+      <button type="button" className="account-button" onClick={onRetry}>Check for new feedback</button>
     </div>
-    <p>Selected: {course?.courseCode} — {course?.courseName} · {data.selectedAcademicTerm}</p>
-    <p>Terms are shown exactly as recorded, in text order; the first option does not mean the current term.</p>
-    {data.privacyThresholdMet && <p className="state-message" role="status">Published feedback is available for this selection.</p>}
-  </>;
+  </div>;
 }

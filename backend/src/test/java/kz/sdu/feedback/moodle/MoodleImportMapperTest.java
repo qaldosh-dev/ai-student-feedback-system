@@ -95,8 +95,10 @@ class MoodleImportMapperTest {
         assertTrue(Course.class.getDeclaredField("code").getAnnotation(Column.class).unique());
         assertArrayEquals(new String[]{"moodle_teacher_id"}, Teacher.class.getAnnotation(Table.class).uniqueConstraints()[0].columnNames());
         assertArrayEquals(new String[]{"moodle_course_id", "teacher_id", "semester"}, CourseOffering.class.getAnnotation(Table.class).uniqueConstraints()[1].columnNames());
-        assertArrayEquals(new String[]{"id", "name", "department"}, java.util.Arrays.stream(TeacherResponse.class.getRecordComponents()).map(java.lang.reflect.RecordComponent::getName).toArray(String[]::new));
-        assertArrayEquals(new String[]{"id", "code", "name"}, java.util.Arrays.stream(CourseResponse.class.getRecordComponents()).map(java.lang.reflect.RecordComponent::getName).toArray(String[]::new));
+        assertArrayEquals(new String[]{"id", "name", "department", "averageRating", "publishedReviewCount"},
+                java.util.Arrays.stream(TeacherResponse.class.getRecordComponents())
+                        .map(java.lang.reflect.RecordComponent::getName).toArray(String[]::new));
+        assertArrayEquals(new String[]{"id", "code", "name", "publishedReviewCount"}, java.util.Arrays.stream(CourseResponse.class.getRecordComponents()).map(java.lang.reflect.RecordComponent::getName).toArray(String[]::new));
     }
 
     @Test

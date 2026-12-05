@@ -15,6 +15,8 @@ import kz.sdu.feedback.offering.repository.CourseOfferingRepository;
 import kz.sdu.feedback.user.entity.*;
 import kz.sdu.feedback.user.repository.UserRepository;
 import kz.sdu.feedback.review.entity.Review;
+import kz.sdu.feedback.review.moderation.ModerationCategory;
+import kz.sdu.feedback.review.moderation.ModerationResult;
 import kz.sdu.feedback.review.repository.ReviewRepository;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -43,7 +45,7 @@ class TeacherProfileTest {
     @Autowired ReviewRepository reviews;
     Long teacherId,otherId,emptyId,courseId;
     @BeforeEach void setup() {
-        var teacher=teachers.saveAndFlush(new Teacher("Alex Person",null)); teacherId=teacher.getId();
+        var teacher=teachers.saveAndFlush(new Teacher("Alex Person","Department of Information Systems")); teacherId=teacher.getId();
         var other=teachers.saveAndFlush(new Teacher("Morgan Person",null)); otherId=other.getId();
         emptyId=teachers.saveAndFlush(new Teacher("Empty Person",null)).getId();
         var course=courses.saveAndFlush(new Course("ABC 100","Alpha Subject")); courseId=course.getId();
@@ -64,10 +66,14 @@ class TeacherProfileTest {
     @Test void publicProfileHasExactSafeFieldsAndDistinctCourseTermsWithoutChangingCatalog() throws Exception {
         var body=mvc.perform(get(url())).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         var root=json.readTree(body);
-        assertEquals(Set.of("id","name","courseOfferings"),root.propertyNames());
+        assertEquals(Set.of("id","name","department","courseOfferings"),root.propertyNames());
         assertEquals(teacherId,root.get("id").longValue()); assertEquals("Alex Person",root.get("name").stringValue());
+        assertEquals("Department of Information Systems",root.get("department").stringValue());
         var rows=root.get("courseOfferings"); assertEquals(3,rows.size());
-        for(var row:rows) assertEquals(Set.of("courseId","courseCode","courseName","academicTerm"),row.propertyNames());
+        for(var row:rows) {
+            assertEquals(Set.of("courseId","courseCode","courseName","academicTerm","publishedReviewCount"),row.propertyNames());
+            assertEquals(0, row.get("publishedReviewCount").longValue());
+        }
         assertEquals(courseId,rows.get(0).get("courseId").longValue()); assertEquals("ABC 100",rows.get(0).get("courseCode").stringValue());
         assertEquals("Alpha Subject",rows.get(0).get("courseName").stringValue());
         assertEquals("Spring 2025",rows.get(0).get("academicTerm").stringValue());
@@ -77,6 +83,30 @@ class TeacherProfileTest {
             assertFalse(body.contains(privateValue),privateValue);
         assertEquals(body,mvc.perform(get(url())).andReturn().getResponse().getContentAsString());
         assertEquals(7,offerings.count()); assertEquals(3,teachers.count()); assertEquals(3,courses.count()); assertEquals(1,reviews.count());
+    }
+    @Test void publishedCountsAreScopedToTeacherAndCourseAcrossTermsAndOfferings() throws Exception {
+        var student = users.findByEmail("private-student@feedback.test").orElseThrow();
+        var abcOfferings = offerings.findAll().stream()
+                .filter(row -> row.getTeacher().getId().equals(teacherId) && row.getCourse().getId().equals(courseId))
+                .toList();
+        var foreignOffering = offerings.findAll().stream()
+                .filter(row -> row.getTeacher().getId().equals(otherId) && row.getCourse().getId().equals(courseId))
+                .findFirst().orElseThrow();
+        for (var review : java.util.List.of(
+                new Review(student, abcOfferings.get(0), "2024-2025 1 term", 5, "Review A"),
+                new Review(student, abcOfferings.get(1), "2027-2028 1 term", 3, "Review B"),
+                new Review(student, foreignOffering, "2026-2027 1 term", 4, "Other teacher"))) {
+            review.completeModeration(new ModerationResult(ModerationResult.Decision.ACCEPT, Set.of()));
+            reviews.saveAndFlush(review);
+        }
+        var flagged = new Review(student, abcOfferings.get(0), "2025-2026 1 term", 2, "Flagged");
+        flagged.completeModeration(new ModerationResult(ModerationResult.Decision.NEEDS_CORRECTION, Set.of(ModerationCategory.THREAT)));
+        reviews.saveAndFlush(flagged);
+
+        mvc.perform(get(url())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.courseOfferings[0].publishedReviewCount").value(2))
+                .andExpect(jsonPath("$.courseOfferings[1].publishedReviewCount").value(2))
+                .andExpect(jsonPath("$.courseOfferings[2].publishedReviewCount").value(0));
     }
     @Test void emptyTeacherIsAValidProfile() throws Exception {
         mvc.perform(get("/api/teachers/"+emptyId)).andExpect(status().isOk()).andExpect(jsonPath("$.name").value("Empty Person"))

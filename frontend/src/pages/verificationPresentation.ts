@@ -16,6 +16,9 @@ const pendingMessages: Record<PendingVerificationReason, string> = {
 
 export function verificationPresentation(entry: Outcome) {
   if (entry.verificationStatus === 'VERIFIED') return { label: 'Verified', reason: null };
+  if (entry.verificationStatus === 'REJECTED') return {
+    label: 'Rejected', reason: 'An administrator could not confirm this entry.',
+  };
   if (entry.verificationStatus === 'PENDING') return {
     label: 'Pending',
     reason: entry.verificationReason && Object.hasOwn(pendingMessages, entry.verificationReason)
@@ -25,10 +28,11 @@ export function verificationPresentation(entry: Outcome) {
 }
 
 export function summarizeVerification(entries: readonly Outcome[]) {
-  const summary = { extracted: entries.length, verified: 0, pending: 0, notChecked: 0 };
+  const summary = { extracted: entries.length, verified: 0, pending: 0, rejected: 0, notChecked: 0 };
   for (const entry of entries) {
     if (entry.verificationStatus === 'VERIFIED') summary.verified++;
     else if (entry.verificationStatus === 'PENDING') summary.pending++;
+    else if (entry.verificationStatus === 'REJECTED') summary.rejected++;
     else summary.notChecked++;
   }
   return summary;

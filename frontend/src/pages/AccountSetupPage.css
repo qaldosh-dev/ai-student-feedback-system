@@ -1,0 +1,138 @@
+.account-setup {
+  max-width: 980px;
+}
+
+.setup-intro p {
+  margin-top: 8px;
+  color: var(--text-muted);
+}
+
+.setup-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(14px, 3vw, 24px);
+}
+
+.setup-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--card-shadow);
+  text-align: start;
+  text-decoration: none;
+  font: inherit;
+}
+
+button.setup-card:not(:disabled), a.setup-card {
+  cursor: pointer;
+}
+
+button.setup-card:not(:disabled):hover, a.setup-card:hover {
+  border-color: var(--focus);
+}
+
+.setup-card-art {
+  display: grid;
+  position: relative;
+  width: 100%;
+  place-items: center;
+  padding: 14px 16px 4px;
+  border-radius: 17px 17px 0 0;
+  background: linear-gradient(145deg, var(--accent-surface), var(--surface-muted));
+}
+
+.setup-card-teacher .setup-card-art {
+  background: linear-gradient(145deg, var(--surface-muted), var(--accent-surface));
+}
+
+.setup-card-art img {
+  display: block;
+  width: min(100%, 320px);
+  height: clamp(132px, 22vw, 206px);
+  object-fit: contain;
+}
+
+.setup-card-active {
+  position: absolute;
+  inset: 12px 12px auto auto;
+  padding: 4px 9px;
+  border-radius: 99px;
+  background: var(--success-bg);
+  color: var(--success);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.setup-card-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: clamp(16px, 3vw, 24px);
+}
+
+.setup-card-title {
+  font-size: clamp(21px, 3vw, 26px);
+  font-weight: 750;
+  letter-spacing: -.03em;
+}
+
+.setup-card-description {
+  flex: 1;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.setup-card-action {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 44px;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 8px 14px;
+  border: 1px solid var(--focus);
+  border-radius: 9px;
+  background: var(--accent-surface);
+  color: var(--primary);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.setup-card-student .setup-card-action {
+  border-color: var(--primary-bg);
+  background: var(--primary-bg);
+  color: var(--on-primary);
+}
+
+.setup-card:disabled .setup-card-action {
+  opacity: .65;
+}
+
+.setup-panel {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  padding: clamp(16px, 3vw, 24px);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.setup-selection > * {
+  min-width: 0;
+  width: 100%;
+}
+
+@media (max-width: 620px) {
+  .setup-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

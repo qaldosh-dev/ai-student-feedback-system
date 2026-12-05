@@ -11,6 +11,18 @@ export function publicFeedbackUrl(teacherId: number, courseId: number, term: str
   return `/teachers/${teacherId}/courses/${courseId}/feedback?${query}`;
 }
 
+export function catalogFeedbackUrl(teacherId: number, courseId: number, catalogTerm: string) {
+  return `/teachers/${teacherId}/courses/${courseId}/feedback?${new URLSearchParams({ catalogTerm })}`;
+}
+
+export async function getCatalogFeedback(teacherId: string, courseId: string, catalogTerm: string, signal: AbortSignal) {
+  const result = await getPublicFeedback(teacherId, courseId, null, null, signal);
+  if (!result) return null;
+  const target = result.availableTargets.find(item => item.academicTerm === catalogTerm) ?? result.availableTargets[0];
+  if (!target || (result.courseOfferingId === target.courseOfferingId && result.academicTerm === target.academicTerm)) return result;
+  return getPublicFeedback(teacherId, courseId, target.academicTerm, String(target.courseOfferingId), signal);
+}
+
 export async function getPublicFeedback(teacherId: string, courseId: string, term: string | null,
   offeringId: string | null, signal: AbortSignal): Promise<PublicFeedback | null> {
   if (![teacherId, courseId, ...(offeringId === null ? [] : [offeringId])].every(id => /^[1-9]\d*$/.test(id))) return null;

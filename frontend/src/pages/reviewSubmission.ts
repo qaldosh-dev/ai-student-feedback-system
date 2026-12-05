@@ -7,6 +7,11 @@ export function completeDraft(draft: ReviewDraft) {
     && draft.text.trim().length > 0 && draft.text.length <= FEEDBACK_MAX_LENGTH;
 }
 
+export function feedbackTextChanged(text: string, original: string) {
+  const edgeWhitespace = /^\p{White_Space}+|\p{White_Space}+$/gu;
+  return text.replace(edgeWhitespace, '') !== original.replace(edgeWhitespace, '');
+}
+
 // One in-flight action only; this is not the future duplicate-review business rule.
 export function createReviewSubmission(target: DraftTarget, sessionHeaders: Record<string, string> | undefined) {
   let pending = false;

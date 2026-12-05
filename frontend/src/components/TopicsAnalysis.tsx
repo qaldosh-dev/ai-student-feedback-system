@@ -36,25 +36,26 @@ export function TopicsContent({ data, loading, onRetry }: {
 }) {
   const available = data?.status === 'AVAILABLE' && data.analysisAvailable;
   if (!loading && data?.privacyThresholdMet === false) return <AnalyticsPrivacyNotice />;
-  return <section aria-labelledby="topics-heading">
-    <h2 id="topics-heading">Common Topics</h2>
-    {loading ? <LoadingState label="Analyzing recurring themes…" />
+  return <section className="teacher-analytics-section analytics-themes" aria-labelledby="topics-heading">
+    <div>
+      <h2 id="topics-heading">Common Topics</h2>
+      {loading ? <LoadingState label="Analyzing recurring themes…" cards={1} />
       : available && !data.enoughRecurringFeedback
-        ? <p className="state-message">Not enough recurring feedback to identify common topics yet.</p>
+        ? <p className="analytics-section-status">Not enough recurring feedback to identify common topics yet.</p>
       : available ? <>
-        <StatusBadge status={data.status} />
-        {data.topics.length ? <ul>{data.topics.map(label => <li key={label}>{label}</li>)}</ul>
+        {data.topics.length ? <ul className="analytics-theme-list">{data.topics.map(label => <li key={label}>{label}</li>)}</ul>
           : <p>No recurring topics identified.</p>}
-      </> : <div className="state-message" role="status">
+      </> : <div className="analytics-section-status" role="status">
         {data?.status === 'UNAVAILABLE' && <StatusBadge status={data.status} />}
         <p>Topic analysis is temporarily unavailable.</p>
         <button type="button" onClick={onRetry}>Retry</button>
       </div>}
-    <h2>Common Concerns</h2>
-    {!loading && available && data.enoughRecurringFeedback && <>
-      {data.concerns.length ? <ul>{data.concerns.map(label => <li key={label}>{label}</li>)}</ul>
+    </div>
+    {!loading && available && data.enoughRecurringFeedback && <div className="analytics-concerns">
+      <h2>Common Concerns</h2>
+      {data.concerns.length ? <ul className="analytics-theme-list">{data.concerns.map(label => <li key={label}>{label}</li>)}</ul>
         : <p>No recurring concerns identified.</p>}
-    </>}
+    </div>}
   </section>;
 }
 

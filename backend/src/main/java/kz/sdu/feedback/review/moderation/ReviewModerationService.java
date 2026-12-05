@@ -35,7 +35,8 @@ public class ReviewModerationService {
             updateTransaction.executeWithoutResult(transaction -> {
                 var review = reviews.findForModerationUpdate(event.reviewId()).orElseThrow();
                 // A late provider response must never complete a newer retry/correction/update.
-                if (!Objects.equals(review.getLastModerationAttemptAt(), event.attemptAt())) return;
+                if (!Objects.equals(review.getLastModerationAttemptAt(), event.attemptAt())
+                        || !review.getText().equals(event.feedback())) return;
                 review.completeModeration(result);
                 reviews.saveAndFlush(review);
             });

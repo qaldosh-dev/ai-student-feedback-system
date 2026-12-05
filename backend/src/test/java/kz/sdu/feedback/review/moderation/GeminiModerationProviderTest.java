@@ -65,6 +65,21 @@ class GeminiModerationProviderTest {
     @Test void missingKeyFailsWithoutNetwork() {
         assertThrows(IllegalStateException.class, () -> new GeminiModerationProvider(new GeminiTransport("", "gemini-3.5-flash-lite", 8000, org.mockito.Mockito.mock(java.net.http.HttpClient.class))).moderate("Feedback"));
     }
+
+    @Test void requestDistinguishesPersonalRemarksFromPraiseThroughoutMixedFeedback() {
+        String relevant = "The labs and project planning examples were useful. ".repeat(20);
+        String personal = "I fell in love with the instructor and want to get closer to him outside class.";
+        for (String feedback : List.of(personal + " " + relevant, relevant + personal)) {
+            var request = JSON.readTree(GeminiModerationProvider.requestBody(feedback));
+            assertEquals(feedback, request.at("/contents/0/parts/0/text").asText());
+            String policy = request.at("/systemInstruction/parts/0/text").asText();
+            assertTrue(policy.contains("A short policy violation anywhere"));
+            assertTrue(policy.contains("NEEDS_CORRECTION (SPAM_OR_IRRELEVANT)"));
+            assertTrue(policy.contains("She is a very beautiful teacher."));
+            assertTrue(policy.contains("I want to sleep in the bed with her"));
+            assertTrue(policy.contains("ACCEPT: \"I love his lectures.\" / \"I love him, he explains DevOps really well.\""));
+        }
+    }
     @Test void everyValidLengthIncludingWorstEscapingFitsWithoutTruncation() {
         for (String unit : List.of("x", "Қ", "😀", "\"", "\\", "\u0001")) {
             String text = unit.repeat(2000 / unit.length());

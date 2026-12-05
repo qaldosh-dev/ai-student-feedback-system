@@ -85,7 +85,7 @@ class OwnReviewHistoryTest {
         var body=history(OWNER); var rows=json.readTree(body);
         assertEquals(3,rows.size()); assertEquals(flagged,rows.get(0).get("reviewId").longValue());
         assertEquals(submitted,rows.get(1).get("reviewId").longValue()); assertEquals(published,rows.get(2).get("reviewId").longValue());
-        assertEquals(Set.of("reviewId","courseOfferingId","courseCode","courseName","teacherName","academicTerm","rating","text","status","submittedAt","moderatedAt","moderationReasons"),rows.get(0).propertyNames());
+        assertEquals(Set.of("reviewId","courseOfferingId","courseCode","courseName","teacherName","academicTerm","rating","text","status","submittedAt","moderatedAt","moderationReasons","publishedEditAvailableAt"),rows.get(0).propertyNames());
         var row=rows.get(0);
         assertEquals(reviews.findById(flagged).orElseThrow().getCourseOffering().getId(), row.get("courseOfferingId").longValue());
         assertEquals("ABC 100",row.get("courseCode").stringValue()); assertEquals("Alpha Subject",row.get("courseName").stringValue());
@@ -110,10 +110,12 @@ class OwnReviewHistoryTest {
     @ParameterizedTest @ValueSource(strings={"userId","authorId","studentId","email"}) void clientCannotSelectOwner(String parameter) throws Exception {
         mvc.perform(get(API).param(parameter,"999").with(user(OWNER).roles("STUDENT"))).andExpect(status().isBadRequest());
     }
-    @ParameterizedTest @EnumSource(ReviewStatus.class) void US28UpdateAppearsOnceWithActualModerationOutcome(ReviewStatus outcome) throws Exception {
+    @ParameterizedTest @EnumSource(value = ReviewStatus.class, names = {"PUBLISHED", "NEEDS_CORRECTION", "SUBMITTED"})
+    void US28UpdateAppearsOnceWithActualModerationOutcome(ReviewStatus outcome) throws Exception {
         var original=service.history(OWNER); var created=reviews.findById(published).orElseThrow().getCreatedAt();
         when(provider.moderate("Updated content")).thenReturn(switch(outcome) {
             case PUBLISHED -> accept(); case NEEDS_CORRECTION -> flag(); case SUBMITTED -> null;
+            case REJECTED -> throw new IllegalArgumentException("AI does not reject reviews.");
         });
         mvc.perform(put(API+"/"+published).with(user(OWNER).roles("STUDENT")).with(csrf()).contentType("application/json")
                 .content("{\"rating\":2,\"text\":\"Updated content\"}")).andExpect(status().isOk());

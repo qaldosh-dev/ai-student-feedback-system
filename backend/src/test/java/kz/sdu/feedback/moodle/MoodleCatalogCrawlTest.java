@@ -44,6 +44,26 @@ class MoodleCatalogCrawlTest {
         assertThrows(IOException.class, () -> MoodleCatalogExport.readCache(directory));
     }
 
+    @Test void adminReadsLiveCatalogFromFixedClientAndRejectsIncompletePagination() throws Exception {
+        var source = new AdminCatalogSource(directory.toString());
+        var client = org.mockito.Mockito.mock(MoodleCatalogClient.class);
+        org.mockito.Mockito.when(client.fetchPage(0)).thenReturn(page(10).replace("page=1", "page=0"), page(10));
+        var snapshot = source.live(client);
+        assertEquals(1, snapshot.pages());
+        assertEquals(1, snapshot.candidates().offerings().size());
+        assertThrows(IOException.class, () -> source.live(client));
+    }
+
+    @Test void adminOfflineSourceRequiresACompleteSnapshotOfTheExpectedCategory() throws Exception {
+        var source = new AdminCatalogSource(directory.toString());
+        Files.writeString(MoodleCatalogCrawl.pagePath(directory, 0), page(10).replace("page=1", "page=0"));
+        String manifest = "complete=true\npageCount=1\nsuccessfulPages=1\nsource=";
+        Files.writeString(directory.resolve("crawl.properties"), manifest + MoodleCatalogClient.FIRST_PAGE);
+        assertEquals(1, source.load(AdminCatalogSource.Source.CACHE).cards());
+        Files.writeString(directory.resolve("crawl.properties"), manifest + "elsewhere");
+        assertThrows(IOException.class, () -> source.load(AdminCatalogSource.Source.CACHE));
+    }
+
     private String page(long id) {
         return "<header id='page-header'><h1>Fall 2026 (2026-2027)</h1></header>"
                 + "<nav class='pagination'><a href='?categoryid=4&amp;page=1'>2</a></nav>"

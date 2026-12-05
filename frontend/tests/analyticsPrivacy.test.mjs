@@ -30,6 +30,7 @@ for (const count of [0, 1, 2]) test(`${count} fixture reviews: same single priva
   const html = render({ data: { ...data, hasPublishedFeedback: count > 0 } });
   generic ??= html; assert.equal(html, generic);
   assert.equal((html.match(/<h2/g) ?? []).length, 1); assert.match(html, /Analytics Privacy/);
+  assert.match(html, /<img[^>]*teacher-feedback-empty\.webp[^>]*alt=""/);
   assert.match(html, /Not enough published feedback to display analytics while protecting student privacy/);
   assert.doesNotMatch(html, /Sentiment Analysis|Common Topics|Common Concerns|AI Summary|Retry|\b[0123]\b/);
   assert.equal(calls, 0);
@@ -37,7 +38,7 @@ for (const count of [0, 1, 2]) test(`${count} fixture reviews: same single priva
 
 test('exactly three or more: server eligibility mounts each existing analysis once', () => {
   const tree = TeacherAnalysisSections({ ...props, data: { ...data, privacyThresholdMet: true } });
-  assert.deepEqual(tree.props.children.map(child => child.type.name), ['SentimentAnalysis', 'TopicsAnalysis', 'SummaryAnalysis']);
+  assert.deepEqual(tree.props.children.map(child => child.type.name), ['SentimentAnalysis', 'SummaryAnalysis', 'TopicsAnalysis']);
   for (const child of tree.props.children) {
     assert.equal(child.props.courseId, 10); assert.equal(child.props.term, 'Fall 2026');
     assert.equal(child.props.onPrivacyProtected, props.onPrivacyProtected);
@@ -148,7 +149,7 @@ test('production scope effect: eligible/ineligible switches, stale response, ref
       assert.match(renderToStaticMarkup(gate(refreshed)), /Analytics Privacy/); stop();
     }
     assert.deepEqual(calls.slice(-3).map(call => new URL(call.url, 'http://localhost').pathname),
-      ['/api/teacher/analytics/sentiment', '/api/teacher/analytics/topics', '/api/teacher/analytics/summary']);
+      ['/api/teacher/analytics/sentiment', '/api/teacher/analytics/summary', '/api/teacher/analytics/topics']);
   } finally {
     stops.forEach(stop => stop()); delete globalThis.__us36Hooks; delete globalThis.__us36Query;
     await runtime.close();

@@ -7,6 +7,7 @@ export interface ScheduleUpload {
   status: 'UPLOADED' | 'VALIDATING' | 'VALID' | 'INVALID';
   validationMessage: string | null;
   validatedAt: string | null;
+  duplicate: boolean;
 }
 
 export interface ScheduleUploadView {
@@ -19,7 +20,7 @@ export interface ScheduleUploadView {
   extractedCount: number;
 }
 
-export type VerificationStatus = 'VERIFIED' | 'PENDING' | 'NOT_CHECKED';
+export type VerificationStatus = 'VERIFIED' | 'PENDING' | 'REJECTED' | 'NOT_CHECKED';
 export type PendingVerificationReason = 'COURSE_NOT_FOUND' | 'TEACHER_NOT_FOUND' | 'COURSE_AND_TEACHER_NOT_FOUND'
   | 'NO_COURSE_OFFERING' | 'AMBIGUOUS_COURSE' | 'AMBIGUOUS_TEACHER' | 'AMBIGUOUS_OFFERING'
   | 'COURSE_DATA_CONFLICT' | 'INCOMPLETE_ENTRY';

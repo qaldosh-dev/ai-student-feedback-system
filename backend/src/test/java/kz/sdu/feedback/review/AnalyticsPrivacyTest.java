@@ -154,5 +154,34 @@ class AnalyticsPrivacyTest {
         protectedScope(course.getId(), TERM);
     }
 
+    @Test void savedAnalyticsAreReusedUntilPublishedFeedbackChanges() throws Exception {
+        for (int i = 0; i < 3; i++) save(first, TERM, ReviewStatus.PUBLISHED);
+        var endpoints = List.of("sentiment", "topics", "summary");
+        var before = new ArrayList<JsonNode>();
+        for (String endpoint : endpoints) before.add(request(endpoint, course.getId(), TERM));
+        save(first, TERM, ReviewStatus.SUBMITTED);
+        for (int i = 0; i < endpoints.size(); i++)
+            assertEquals(before.get(i), request(endpoints.get(i), course.getId(), TERM));
+        verify(sentiment, times(1)).classify(anyList());
+        verify(topics, times(1)).analyze(anyList());
+        verify(summary, times(1)).summarize(anyList());
+
+        var edited = reviews.findAll().stream().filter(r -> r.getStatus() == ReviewStatus.PUBLISHED).findFirst().orElseThrow();
+        edited.submitPublishedUpdate(5, "Updated published feedback");
+        edited.completeModeration(new ModerationResult(ModerationResult.Decision.ACCEPT, Set.of()));
+        reviews.saveAndFlush(edited);
+        for (String endpoint : endpoints)
+            assertEquals("AVAILABLE", request(endpoint, course.getId(), TERM).get("status").asText());
+        verify(sentiment, times(2)).classify(anyList());
+        verify(topics, times(2)).analyze(anyList());
+        verify(summary, times(2)).summarize(anyList());
+
+        reviews.delete(edited);
+        reviews.flush();
+        for (String endpoint : endpoints)
+            assertEquals("PRIVACY_PROTECTED", request(endpoint, course.getId(), TERM).get("status").asText());
+        verifyNoMoreInteractions(sentiment, topics, summary);
+    }
+
     @AfterEach void noModeration() { verifyNoInteractions(moderation); }
 }

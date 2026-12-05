@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.HashSet;
+import java.util.TreeSet;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,7 +16,7 @@ import kz.sdu.feedback.offering.repository.CourseOfferingRepository;
 import kz.sdu.feedback.teacher.entity.Teacher;
 import kz.sdu.feedback.teacher.repository.TeacherRepository;
 
-/** Called only by the explicit import command. Never runs at application startup. */
+/** Explicit catalog operations shared by the command and the admin area. */
 @Service
 public class MoodleCatalogImportService {
     private final TeacherRepository teachers;
@@ -30,13 +32,35 @@ public class MoodleCatalogImportService {
 
     @Transactional(readOnly = true)
     public Summary preflight(MoodleImportMapper.Result candidates) {
-        return plan(candidates).summary();
+        return plan(candidates, false).summary();
     }
 
     @Transactional(isolation = Isolation.SERIALIZABLE)
     public Summary importApproved(MoodleImportMapper.Result candidates) {
         // Re-check inside the same transaction that performs ALL inserts.
-        var plan = plan(candidates);
+        var plan = plan(candidates, false);
+        return persist(plan);
+    }
+
+    @Transactional(readOnly = true)
+    public Changes previewChanges(MoodleImportMapper.Result candidates) {
+        return plan(candidates, true).changes();
+    }
+
+    @Transactional(isolation = Isolation.SERIALIZABLE)
+    public Changes applyChanges(MoodleImportMapper.Result candidates, Changes reviewed) {
+        var plan = plan(candidates, true);
+        var current = plan.changes();
+        if (!current.equals(reviewed) || !current.summary().conflicts().isEmpty()) {
+            throw new StalePreview();
+        }
+        persist(plan);
+        return current;
+    }
+
+    static class StalePreview extends IllegalStateException { }
+
+    private Summary persist(Plan plan) {
         if (!plan.summary().conflicts().isEmpty()) {
             throw new IllegalStateException("Preflight conflicts; no writes: " + plan.summary().conflicts());
         }
@@ -53,14 +77,21 @@ public class MoodleCatalogImportService {
                     + offering.getTeacher().getMoodleTeacherId() + ", " + offering.getCourse().getCode()
                     + ", " + offering.getSemester(), () -> offerings.saveAndFlush(offering));
         }
+        plan.renames().forEach(rename -> rename.apply().run());
         return plan.summary();
     }
 
-    private Plan plan(MoodleImportMapper.Result candidates) {
+    private Plan plan(MoodleImportMapper.Result candidates, boolean manageDisplayNames) {
         var conflicts = new ArrayList<String>();
+        var conflictingCourseCodes = new TreeSet<String>();
         if (!candidates.teacherConflicts().isEmpty()) conflicts.add("Unresolved teacher IDs: " + candidates.teacherConflicts().keySet());
         if (candidates.courseConflicts().keySet().stream().anyMatch(code -> !code.equals("IBCTL 201"))) {
             conflicts.add("Unexpected source course conflicts: " + candidates.courseConflicts().keySet());
+            conflictingCourseCodes.addAll(candidates.courseConflicts().keySet());
+        }
+        if (manageDisplayNames && candidates.reviews().stream()
+                .anyMatch(MoodleImportMapper.Review::hasConflictingSourceKey)) {
+            conflicts.add("A Moodle offering identifies more than one course code.");
         }
         var existingTeachers = teachers.findAll();
         var existingCourses = courses.findAll();
@@ -74,12 +105,17 @@ public class MoodleCatalogImportService {
             }
         }
         Map<OfferingKey, CourseOffering> offeringBySourceKey = new LinkedHashMap<>();
+        var manualCourseIds = new HashSet<Long>();
+        for (var o : existingOfferings) {
+            if (o.getMoodleCourseId() == null) manualCourseIds.add(o.getCourse().getId());
+        }
         for (var o : existingOfferings) if (o.getMoodleCourseId() != null) {
             offeringBySourceKey.put(new OfferingKey(o.getMoodleCourseId(), o.getTeacher().getMoodleTeacherId(), o.getSemester()), o);
         }
         var newTeachers = new ArrayList<Teacher>();
         var newCourses = new ArrayList<Course>();
         var newOfferings = new ArrayList<CourseOffering>();
+        var renames = new ArrayList<Rename>();
         int reusedTeachers = 0, reusedCourses = 0, reusedOfferings = 0;
         for (var t : candidates.teachers()) {
             var existing = teacherBySourceId.get(t.moodleTeacherId());
@@ -89,7 +125,10 @@ public class MoodleCatalogImportService {
                 newTeachers.add(created);
             } else {
                 reusedTeachers++;
-                if (!MoodleImportMapper.clean(existing.getName()).equals(MoodleImportMapper.clean(t.name()))) {
+                if (manageDisplayNames && cosmeticChange(existing.getName(), t.name())) {
+                    renames.add(new Rename(new NameChange("Teacher", t.moodleTeacherId().toString(),
+                            existing.getName(), t.name()), () -> existing.updateDisplayName(t.name())));
+                } else if (!MoodleImportMapper.clean(existing.getName()).equals(MoodleImportMapper.clean(t.name()))) {
                     conflicts.add("Teacher ID " + t.moodleTeacherId() + ": DB '" + existing.getName() + "', source '" + t.name() + "'");
                 }
             }
@@ -102,8 +141,13 @@ public class MoodleCatalogImportService {
                 newCourses.add(created);
             } else {
                 reusedCourses++;
-                if (!MoodleImportMapper.normalizedName(existing.getName()).equals(MoodleImportMapper.normalizedName(c.name()))) {
+                if (manageDisplayNames && !manualCourseIds.contains(existing.getId())
+                        && cosmeticChange(existing.getName(), c.name())) {
+                    renames.add(new Rename(new NameChange("Course", c.code(), existing.getName(), c.name()),
+                            () -> existing.updateDisplayName(c.name())));
+                } else if (!MoodleImportMapper.normalizedName(existing.getName()).equals(MoodleImportMapper.normalizedName(c.name()))) {
                     conflicts.add("Course " + c.code() + ": DB '" + existing.getName() + "', source '" + c.name() + "'");
+                    conflictingCourseCodes.add(MoodleImportMapper.code(c.code()));
                 }
             }
         }
@@ -128,7 +172,12 @@ public class MoodleCatalogImportService {
         var summary = new Summary(existingTeachers.size(), existingCourses.size(), existingOfferings.size(),
                 newTeachers.size(), reusedTeachers, newCourses.size(), reusedCourses,
                 newOfferings.size(), reusedOfferings, List.copyOf(conflicts));
-        return new Plan(summary, newTeachers, newCourses, newOfferings);
+        return new Plan(summary, newTeachers, newCourses, newOfferings, renames, List.copyOf(conflictingCourseCodes));
+    }
+
+    private static boolean cosmeticChange(String existing, String source) {
+        return !existing.equals(source) && MoodleImportMapper.normalizedName(existing)
+                .equals(MoodleImportMapper.normalizedName(source));
     }
 
     private void save(String source, Runnable action) {
@@ -141,7 +190,21 @@ public class MoodleCatalogImportService {
 
     private record OfferingKey(Long moodleCourseId, Long moodleTeacherId, String semester) { }
     private record Plan(Summary summary, List<Teacher> newTeachers, List<Course> newCourses,
-                        List<CourseOffering> newOfferings) { }
+                        List<CourseOffering> newOfferings, List<Rename> renames, List<String> conflictingCourseCodes) {
+        Changes changes() {
+            return new Changes(summary,
+                    newTeachers.stream().map(t -> t.getMoodleTeacherId() + " · " + t.getName()).toList(),
+                    newCourses.stream().map(c -> c.getCode() + " · " + c.getName()).toList(),
+                    newOfferings.stream().map(o -> o.getMoodleCourseId() + " · " + o.getCourse().getCode()
+                            + " · " + o.getTeacher().getName() + " (" + o.getTeacher().getMoodleTeacherId()
+                            + ") · " + o.getSemester()).toList(),
+                    renames.stream().map(Rename::change).toList(), conflictingCourseCodes);
+        }
+    }
+    private record Rename(NameChange change, Runnable apply) { }
+    public record NameChange(String kind, String key, String before, String after) { }
+    public record Changes(Summary summary, List<String> teachers, List<String> courses, List<String> offerings,
+                          List<NameChange> nameChanges, List<String> conflictingCourseCodes) { }
     public record Summary(int beforeTeachers, int beforeCourses, int beforeOfferings,
                           int teachersCreated, int teachersReused, int coursesCreated, int coursesReused,
                           int offeringsCreated, int offeringsReused, List<String> conflicts) { }

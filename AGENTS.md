@@ -1,3 +1,4 @@
+
 # AI Student Feedback System — Coding Instructions
 
 ## Project
@@ -161,7 +162,7 @@ Never:
 - disable CSRF globally
 - scrape private SDU Portal credentials/sessions
 
-Teacher identity verification limitation is accepted for MVP.
+New teacher profile links require administrator approval after checking a matching official SDU email through an independent source. Existing links are retained and should be reviewed before real-user rollout.
 
 ---
 
@@ -210,7 +211,7 @@ Full-project regression should be reserved for:
 
 The user wants to control normal application startup manually.
 
-Codex may start temporary backend/frontend processes for testing, but:
+Temporary backend/frontend processes may be started for testing, subject to the following:
 
 - stop every temporary process before finishing
 - do not leave ports 8080 or 5173 occupied

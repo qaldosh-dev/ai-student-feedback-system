@@ -105,10 +105,10 @@ class TeacherAnalyticsTest {
         var firstCourse = root.get("courses").get(0);
         assertEquals(Set.of("courseId", "courseCode", "courseName", "academicTerms"), firstCourse.propertyNames());
         assertEquals(course.getId(), firstCourse.get("courseId").longValue());
-        assertEquals(List.of("Fall 2026", TERM, "2025-2026 2 term", " " + TERM + " "),
+        assertEquals(List.of(TERM, "2025-2026 2 term", " " + TERM + " "),
                 json.convertValue(firstCourse.get("academicTerms"), List.class));
         assertEquals(course.getId(), root.get("selectedCourseId").longValue());
-        assertEquals("Fall 2026", root.get("selectedAcademicTerm").stringValue()); assertFalse(root.get("hasPublishedFeedback").booleanValue());
+        assertEquals(TERM, root.get("selectedAcademicTerm").stringValue()); assertTrue(root.get("hasPublishedFeedback").booleanValue());
         for (String forbidden : List.of("Foreign", "Hidden", "private-", "Private feedback", "groupSection", "15-P", "04-N",
                 "author", "studentId", "reviewId", "courseOfferingId", "moderation", "THREAT", "Gemini", "schedule", "rating", "Count"))
             assertFalse(body.contains(forbidden), forbidden);
@@ -127,6 +127,27 @@ class TeacherAnalyticsTest {
         assertEquals("Spring 2025", result.get("selectedAcademicTerm").stringValue());
         mvc.perform(get(API).with(user(EMAIL).roles("TEACHER")).param("courseId", second.getId().toString()).param("term", TERM))
                 .andExpect(status().isNotFound());
+    }
+    @Test void oldEmptyCatalogSelectionOpensPublishedFeedbackButExactAnalysisDoesNotMixTerms() throws Exception {
+        assertEquals(TERM, read(course.getId(), "Fall 2026").get("selectedAcademicTerm").stringValue());
+        var input = service.sentimentInput(EMAIL, course.getId(), "Fall 2026");
+        assertEquals("Fall 2026", input.term());
+        assertTrue(input.texts().isEmpty());
+        assertFalse(input.privacyThresholdMet());
+
+        save(first, "Fall 2026", ReviewStatus.PUBLISHED);
+        var realTerm = read(course.getId(), "Fall 2026");
+        assertEquals("Fall 2026", realTerm.get("selectedAcademicTerm").stringValue());
+        assertTrue(realTerm.get("hasPublishedFeedback").booleanValue());
+    }
+    @Test void defaultPrefersAPublishedTermWithEnoughReviewsButExplicitChoiceStaysExact() throws Exception {
+        String eligibleTerm = "2025-2026 2 term";
+        save(first, eligibleTerm, ReviewStatus.PUBLISHED);
+        save(first, eligibleTerm, ReviewStatus.PUBLISHED);
+        var selected = read(course.getId(), null);
+        assertEquals(eligibleTerm, selected.get("selectedAcademicTerm").stringValue());
+        assertTrue(selected.get("privacyThresholdMet").booleanValue());
+        assertFalse(read(course.getId(), TERM).get("privacyThresholdMet").booleanValue());
     }
     @Test void onlyPrivateReviewsDoNotChangeOptionsOrAvailability() throws Exception {
         var before = read(EMAIL, null, null);

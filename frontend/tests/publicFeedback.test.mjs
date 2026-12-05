@@ -12,7 +12,7 @@ after(() => server.close());
 const originalFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = originalFetch; });
 const { default: PublicFeedbackPage, PublicFeedbackContent } = await server.ssrLoadModule('/src/pages/PublicFeedbackPage.tsx');
-const { getPublicFeedback, publicFeedbackUrl } = await server.ssrLoadModule('/src/api/publicFeedback.ts');
+const { catalogFeedbackUrl, getCatalogFeedback, getPublicFeedback, publicFeedbackUrl } = await server.ssrLoadModule('/src/api/publicFeedback.ts');
 const { TeacherProfileContent } = await server.ssrLoadModule('/src/pages/TeacherProfilePage.tsx');
 const { CourseDetailsContent } = await server.ssrLoadModule('/src/pages/CourseDetailsPage.tsx');
 const TERM = '2026-2027 1 term';
@@ -31,6 +31,16 @@ test('public view renders exact teacher/course/term and individual feedback in b
   assert.ok(html.indexOf('Newer feedback') < html.indexOf('Earlier feedback'));
   assert.match(html, /href="\/teachers\/7"/); assert.match(html, /href="\/courses\/10"/);
 });
+test('feedback uses prominent context links, one active term, and accessible review cards', () => {
+  const html = render();
+  assert.equal((html.match(/public-feedback-context-link/g) ?? []).length, 2);
+  assert.match(html, /View teacher profile/);
+  assert.match(html, /View course details/);
+  assert.equal((html.match(/aria-current="page"/g) ?? []).length, 1);
+  assert.match(html, /aria-current="page"[^>]*><span aria-hidden="true">✓<\/span>2026-2027 1 term — Course offering 100/);
+  assert.match(html, /aria-label="Rating: 5 out of 5"/);
+  assert.match(html, /<time dateTime="2026-10-08T07:00:00Z">/i);
+});
 test('empty result does not reveal private statuses or counts', () => {
   const html = render({ data: { ...data, feedback: [] } });
   assert.match(html, /No published feedback yet for this course and term/);
@@ -40,6 +50,11 @@ test('unresolved offering selection is not presented as an empty review result',
   const html = render({ data: { ...data, courseOfferingId: null, feedback: [] } });
   assert.match(html, /Choose a term and, if listed separately, a course offering/);
   assert.doesNotMatch(html, /No published feedback yet/);
+});
+test('no published terms shows an empty message without a term picker', () => {
+  const html = render({ data: { ...data, courseOfferingId: null, academicTerm: null, availableTargets: [], feedback: [] } });
+  assert.match(html, /No published feedback yet for this course/);
+  assert.doesNotMatch(html, /Academic term selection|Choose a term|Fall 2026/);
 });
 test('loading and safe errors hide previous feedback and retry reloads', () => {
   assert.match(render({ loading: true }), /Loading published feedback/);
@@ -63,6 +78,17 @@ test('direct route initializes without session or navigation state', () => {
   const html = renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: [publicFeedbackUrl(7, 10, TERM, 100)] },
     createElement(Routes, null, createElement(Route, { path: '/teachers/:teacherId/courses/:courseId/feedback', element: createElement(PublicFeedbackPage) }))));
   assert.match(html, /Published Feedback/); assert.match(html, /Loading published feedback/);
+});
+for (const [feedbackOrigin, path, label] of [
+  ['teacher', '/teachers/7', 'Back to Teacher Profile'],
+  ['course', '/courses/10', 'Back to Course Details'],
+]) test(`feedback can return to its ${feedbackOrigin} page`, () => {
+  const html = renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: [
+    { pathname: '/teachers/7/courses/10/feedback', state: { feedbackOrigin, visibleCourses: 8 } },
+  ] }, createElement(Routes, null, createElement(Route, { path: '/teachers/:teacherId/courses/:courseId/feedback', element: createElement(PublicFeedbackPage) }))));
+  assert.ok(html.includes(`href="${path}"`));
+  assert.ok(html.includes(label));
+  assert.match(html, /Back to Browse/);
 });
 test('direct requests and refresh reload backend data; no status or author override; cancellation preserved', async () => {
   const calls = [];
@@ -107,8 +133,25 @@ test('Teacher Profile and Course Details link to one shared experience with exac
     teacherOfferings: [{ teacherId: 7, teacherName: 'Alex Person', academicTerm: TERM }] }, loading: false, error: '', onRetry() {} }));
   for (const html of [profile, course]) {
     const href = [...html.matchAll(/href="([^"]+)"[^>]*>View Feedback/g)][0][1].replaceAll('&amp;', '&');
-    assert.equal(href, publicFeedbackUrl(7, 10, TERM));
+    assert.equal(href, catalogFeedbackUrl(7, 10, TERM));
   }
+});
+test('catalog links prefer a published match and fall back from a catalog-only term', async () => {
+  const first = { courseOfferingId: 100, academicTerm: '2026-2027 1 term' };
+  const older = { courseOfferingId: 101, academicTerm: '2025-2026 1 term' };
+  const calls = [];
+  globalThis.fetch = async address => {
+    const query = new URL(address, 'http://localhost').searchParams;
+    calls.push([...query]);
+    return { ok: true, json: async () => query.size === 0
+      ? { ...data, courseOfferingId: null, academicTerm: null, availableTargets: [first, older], feedback: [] }
+      : { ...data, academicTerm: query.get('academicTerm'), courseOfferingId: Number(query.get('courseOfferingId')) } };
+  };
+  const signal = new AbortController().signal;
+  assert.equal((await getCatalogFeedback('7', '10', 'Fall 2026', signal)).academicTerm, first.academicTerm);
+  assert.equal((await getCatalogFeedback('7', '10', older.academicTerm, signal)).courseOfferingId, 101);
+  assert.deepEqual(calls, [[], [['academicTerm', first.academicTerm], ['courseOfferingId', '100']],
+    [], [['academicTerm', older.academicTerm], ['courseOfferingId', '101']]]);
 });
 test('404 is neutral, server errors safe, invalid identities never fetched', async () => {
   globalThis.fetch = async () => ({ ok: false, status: 404 });

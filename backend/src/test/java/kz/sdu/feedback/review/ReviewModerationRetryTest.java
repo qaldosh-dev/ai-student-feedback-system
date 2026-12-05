@@ -205,6 +205,61 @@ class ReviewModerationRetryTest {
         new TransactionTemplate(manager).executeWithoutResult(tx -> { service.retryModeration(EMAIL, reviewId); tx.setRollbackOnly(); });
         assertNull(reviews.findById(reviewId).orElseThrow().getLastModerationAttemptAt()); verifyNoInteractions(provider);
     }
+
+    @Test void submittedEditsAreUnlimitedAndAStaleModerationResultCannotPublishChangedText() throws Exception {
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(provider.moderate(TEXT)).thenAnswer(call -> {
+            started.countDown();
+            assertTrue(release.await(10, TimeUnit.SECONDS));
+            return accept();
+        });
+        String path = "/api/student/reviews/" + reviewId + "/submitted";
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var moderation = pool.submit(() -> service.retryModeration(EMAIL, reviewId));
+            try {
+                assertTrue(started.await(10, TimeUnit.SECONDS));
+                var attempt = reviews.findById(reviewId).orElseThrow().getLastModerationAttemptAt();
+                for (int edit = 1; edit <= 4; edit++) {
+                    mvc.perform(put(path).with(user(EMAIL).roles("STUDENT")).with(csrf().asHeader())
+                                    .contentType("application/json").content(json.writeValueAsString(
+                                            Map.of("rating", edit, "text", "Revised feedback " + edit))))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("SUBMITTED"));
+                }
+                assertEquals(attempt, reviews.findById(reviewId).orElseThrow().getLastModerationAttemptAt());
+            } finally {
+                release.countDown();
+            }
+            moderation.get(10, TimeUnit.SECONDS);
+        }
+        assertEquals(ReviewStatus.SUBMITTED, service.status(EMAIL, reviewId).status());
+        assertEquals("Revised feedback 4", service.status(EMAIL, reviewId).text());
+        assertEquals(4, service.status(EMAIL, reviewId).rating());
+        assertEquals(1, reviews.count());
+        verify(provider).moderate(TEXT);
+        verifyNoMoreInteractions(provider);
+
+        ageAttempt();
+        when(provider.moderate("Revised feedback 4")).thenReturn(accept());
+        service.retryModeration(EMAIL, reviewId);
+        assertEquals(ReviewStatus.PUBLISHED, service.status(EMAIL, reviewId).status());
+        mvc.perform(put(path).with(user(EMAIL).roles("STUDENT")).with(csrf().asHeader())
+                        .contentType("application/json").content("{\"rating\":5,\"text\":\"Another draft\"}"))
+                .andExpect(status().isConflict());
+    }
+
+    @Test void submittedEditingChecksOwnerCsrfAndARealChange() throws Exception {
+        String path = "/api/student/reviews/" + reviewId + "/submitted";
+        String draft = json.writeValueAsString(Map.of("rating", 2, "text", TEXT));
+        mvc.perform(put(path).with(user("other@feedback.test").roles("STUDENT")).with(csrf().asHeader())
+                .contentType("application/json").content(draft)).andExpect(status().isNotFound());
+        mvc.perform(put(path).with(user(EMAIL).roles("STUDENT"))
+                .contentType("application/json").content(draft)).andExpect(status().isForbidden());
+        mvc.perform(put(path).with(user(EMAIL).roles("STUDENT")).with(csrf().asHeader())
+                .contentType("application/json").content(draft)).andExpect(status().isBadRequest());
+        assertIdentity();
+        verifyNoInteractions(provider);
+    }
     @Test void uniquenessStillEnforced() {
         assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> reviews.saveAndFlush(new Review(
                 users.findById(authorId).orElseThrow(), offerings.findById(offeringId).orElseThrow(), TERM, 5, "Duplicate")));

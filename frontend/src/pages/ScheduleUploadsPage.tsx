@@ -3,6 +3,7 @@ import { useAuth } from '../auth/AuthContext';
 import StudentBackLink from '../components/StudentBackLink';
 import ScheduleUploadForm from '../components/ScheduleUploadForm';
 import ScheduleUploadList from '../components/ScheduleUploadList';
+import ScheduleUploadGuide from '../components/ScheduleUploadGuide';
 
 export default function ScheduleUploadsPage() {
   const { currentUser } = useAuth();
@@ -15,7 +16,10 @@ function ScheduleUploads() {
     <StudentBackLink />
     <h1>Upload Schedule</h1>
     <p>Upload the Detailed/Full SDU Schedule PDF containing course and teacher details. Maximum file size: 10 MB.</p>
-    <ScheduleUploadForm onUploaded={() => setVersion(value => value + 1)} />
+    <div className="schedule-upload-layout">
+      <ScheduleUploadForm onUploaded={() => setVersion(value => value + 1)} />
+      <ScheduleUploadGuide />
+    </div>
     <ScheduleUploadList refreshKey={version} />
   </main>;
 }

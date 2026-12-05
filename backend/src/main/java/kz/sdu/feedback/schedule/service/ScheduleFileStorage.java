@@ -1,8 +1,14 @@
 package kz.sdu.feedback.schedule.service;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.*;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,7 +31,7 @@ public class ScheduleFileStorage {
         this.maxBytes = maxSize.toBytes();
     }
 
-    public record StoredFile(String key, String originalFilename) { }
+    public record StoredFile(String key, String originalFilename, String sha256) { }
 
     public StoredFile store(MultipartFile file) {
         if (file == null || file.isEmpty()) {
@@ -51,22 +57,42 @@ public class ScheduleFileStorage {
             try (var input = file.getInputStream();
                  var output = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
                 created = true;
-                byte[] buffer = new byte[8192];
-                long total = 0;
-                int count;
-                while ((count = input.read(buffer)) != -1) {
-                    total += count;
-                    if (total > maxBytes) throw tooLarge();
-                    output.write(buffer, 0, count);
-                }
-                if (total == 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a non-empty PDF file.");
+                return new StoredFile(key, filename, copyAndHash(input, output));
             }
-            return new StoredFile(key, filename);
         } catch (IOException | RuntimeException failure) {
             if (created) deleteAfterFailure(key);
             if (failure instanceof ResponseStatusException validation) throw validation;
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Could not store the upload. Please try again.");
         }
+    }
+
+    // Legacy uploads may have missing files in development environments.
+    public Optional<String> storedHash(String key) {
+        Path path = resolveKey(key);
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return Optional.empty();
+        try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS);
+             var output = OutputStream.nullOutputStream()) {
+            return Optional.of(copyAndHash(input, output));
+        } catch (IOException | ResponseStatusException unavailable) {
+            return Optional.empty();
+        }
+    }
+
+    private String copyAndHash(InputStream input, OutputStream output) throws IOException {
+        MessageDigest digest;
+        try { digest = MessageDigest.getInstance("SHA-256"); }
+        catch (NoSuchAlgorithmException unavailable) { throw new IllegalStateException("SHA-256 unavailable", unavailable); }
+        byte[] buffer = new byte[8192];
+        long total = 0;
+        int count;
+        while ((count = input.read(buffer)) != -1) {
+            total += count;
+            if (total > maxBytes) throw tooLarge();
+            digest.update(buffer, 0, count);
+            output.write(buffer, 0, count);
+        }
+        if (total == 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a non-empty PDF file.");
+        return HexFormat.of().formatHex(digest.digest());
     }
 
     public void deleteAfterFailure(String key) {

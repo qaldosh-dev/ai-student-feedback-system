@@ -41,6 +41,7 @@ public class Teacher {
 
     public Long getId() { return id; }
     public String getName() { return name; }
+    public void updateDisplayName(String name) { this.name = name; }
     public String getDepartment() { return department; }
     public Long getMoodleTeacherId() { return moodleTeacherId; }
 }

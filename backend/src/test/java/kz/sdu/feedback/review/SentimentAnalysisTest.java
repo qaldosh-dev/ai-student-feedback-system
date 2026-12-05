@@ -111,7 +111,7 @@ class SentimentAnalysisTest {
         assertTrue(result.get("overallSentiment").isNull()); assertTrue(result.get("positivePercentage").isNull());
         verifyNoInteractions(sentiment);
     }
-    @Test void exactTermIsNotNormalizedAndFreshRequestsDoNotCache() throws Exception {
+    @Test void exactTermKeepsItsSavedResultUntilItsPublishedFeedbackChanges() throws Exception {
         save(offering, " " + TERM + " ", "Another exact term item", ReviewStatus.PUBLISHED);
         save(duplicate, " " + TERM + " ", "Third exact term item", ReviewStatus.PUBLISHED);
         when(sentiment.classify(anyList())).thenReturn(Collections.nCopies(3, Sentiment.NEGATIVE));
@@ -119,8 +119,14 @@ class SentimentAnalysisTest {
         verify(sentiment).classify(List.of("Different exact term", "Another exact term item", "Third exact term item"));
         assertEquals("MOSTLY_NEGATIVE", result.get("overallSentiment").asText());
         assertEquals(100, result.get("negativePercentage").asInt());
-        when(sentiment.classify(anyList())).thenReturn(Collections.nCopies(3, Sentiment.POSITIVE));
+        when(sentiment.classify(anyList())).thenAnswer(call ->
+                Collections.nCopies(call.<List<String>>getArgument(0).size(), Sentiment.POSITIVE));
+        assertEquals(result, json.readTree(request(own.getId(), " " + TERM + " ")));
+        save(offering, TERM, "Irrelevant term", ReviewStatus.PUBLISHED);
+        assertEquals(result, json.readTree(request(own.getId(), " " + TERM + " ")));
+        save(offering, " " + TERM + " ", "New exact term review", ReviewStatus.PUBLISHED);
         assertEquals("MOSTLY_POSITIVE", json.readTree(request(own.getId(), " " + TERM + " ")).get("overallSentiment").asText());
+        verify(sentiment, times(2)).classify(anyList());
     }
     @Test void foreignInvalidMissingAndInjectedSelectionsRejectedBeforeProvider() throws Exception {
         for (var params : List.of(new String[]{foreignCourse.getId().toString(), TERM}, new String[]{"999999", TERM},

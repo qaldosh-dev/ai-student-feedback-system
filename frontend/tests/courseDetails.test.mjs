@@ -34,6 +34,26 @@ test('empty offerings keep the course and show a clear empty state', () => {
   assert.match(html, /ABC 100/); assert.match(html, /No teachers are currently listed for this course/);
   assert.doesNotMatch(html, /Course not found/);
 });
+test('teacher cards show course ratings and the zero state without a separate summary', () => {
+  const rated = { ...teacher, averageRating: 4.5, publishedReviewCount: 2 };
+  const html = render({ course: { ...course, publishedReviewCount: 2, teacherOfferings: [
+    rated, { ...rated, academicTerm: 'Spring 2025' },
+    { ...teacher, teacherId: 8, teacherName: 'Morgan Person', averageRating: null, publishedReviewCount: 0 },
+  ] } });
+  assert.doesNotMatch(html, /Course Summary/);
+  assert.match(html, /4\.5 \/ 5<\/strong><span>2 reviews<\/span>/);
+  assert.match(html, /No published reviews/);
+});
+test('a long teacher list starts with four entries and restores the expanded count on return', () => {
+  const many = { ...course, teacherOfferings: Array.from({ length: 9 }, (_, i) => ({
+    ...teacher, teacherId: 10 + i, teacherName: `Teacher ${i + 1}`,
+  })) };
+  assert.equal((render({ course: many }).match(/class="course-card schedule-card course-details-teacher"/g) ?? []).length, 4);
+  assert.match(render({ course: many }), /Showing 4 of 9 entries/);
+  assert.match(render({ course: many }), /Show more teachers/);
+  assert.equal((render({ course: many, initialVisible: 8 }).match(/class="course-card schedule-card course-details-teacher"/g) ?? []).length, 8);
+  assert.doesNotMatch(render(), /Show more teachers/);
+});
 test('not-found state is safe', () => { assert.match(render({ course: null }), /Course not found/); });
 test('loading and error hide previous data; retry calls reload', () => {
   assert.match(render({ loading: true }), /Loading course details/);
@@ -50,12 +70,33 @@ test('public view escapes source text and ignores private/review/statistic field
       moodleTeacherId: 99999, section: '15-P', studentName: 'Private Student', moderationStatus: 'PUBLISHED' }] } });
   assert.match(html, /&lt;script&gt;/);
   assert.doesNotMatch(html, /<script>|Private feedback|4\.5|private@example|ADMIN|private hash|99999|15-P|Private Student|PUBLISHED/);
-  assert.doesNotMatch(html, /review|rating|average|statistics|edit|manage|<input|<button|<select|<canvas/i);
+  assert.doesNotMatch(html, /edit|manage|<input|<button|<select|<canvas/i);
 });
+const renderCourseRoute = entry => renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: [entry] },
+  createElement(Routes, null, createElement(Route, { path: '/courses/:courseId', element: createElement(CourseDetailsPage) }))));
+
 test('direct public route initializes without auth or navigation state', () => {
-  const html = renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: ['/courses/10'] },
-    createElement(Routes, null, createElement(Route, { path: '/courses/:courseId', element: createElement(CourseDetailsPage) }))));
+  const html = renderCourseRoute('/courses/10');
   assert.match(html, /Course Details/); assert.match(html, /Loading course details/); assert.match(html, /Back to Browse/);
+  assert.ok(html.includes('href="/#courses"'));
+});
+test('course opened from a teacher profile links directly back to that teacher', () => {
+  const html = renderCourseRoute({ pathname: '/courses/10', state: { fromTeacher: { id: 7, name: 'Alex Person' } } });
+  assert.ok(html.includes('href="/teachers/7"'));
+  assert.match(html, /Back to Alex Person/);
+  assert.doesNotMatch(html, /Back to Browse/);
+});
+test('course with an invalid source still links back to the courses catalog', () => {
+  const html = renderCourseRoute({ pathname: '/courses/10', state: { fromTeacher: { id: 'https://example.test/', name: 'Alex Person' } } });
+  assert.ok(html.includes('href="/#courses"'));
+  assert.doesNotMatch(html, /Back to Alex Person/);
+});
+test('course details link back to the catalog tab and filters used to open it', () => {
+  const html = renderCourseRoute({
+    pathname: '/courses/10',
+    state: { browseReturn: { search: '?course=ABC+100&teacher=Alex', hash: '#courses' } },
+  });
+  assert.ok(html.includes('href="/?course=ABC+100&amp;teacher=Alex#courses"'));
 });
 test('API independently fetches backend data on direct navigation and refresh, and retains cancellation', async () => {
   const calls = [];
@@ -85,11 +126,39 @@ test('Browse Courses links correct course identities to details', () => {
     loading: false, error: false, query: '', hasActiveSearch: false, onQueryChange() {}, onRetry() {} }));
   assert.match(html, /href="\/courses\/10"[^>]*>View Course/); assert.match(html, /href="\/courses\/11"[^>]*>View Course/);
 });
+test('catalog course sorting preserves server order and shows published review counts', async () => {
+  const { getCourses } = await server.ssrLoadModule('/src/api/catalog.ts');
+  const signal = new AbortController().signal;
+  const rows = [
+    { id: 31, code: 'XYZ 999', name: 'Recent course', publishedReviewCount: 1 },
+    { id: 30, code: 'ABC 100', name: 'Older course', publishedReviewCount: 22 },
+    { id: 32, code: 'EMPTY 101', name: 'Unreviewed course', publishedReviewCount: 0 },
+  ];
+  const calls = [];
+  globalThis.fetch = async url => { calls.push(url); return { ok: true, json: async () => rows }; };
+  assert.deepEqual(await getCourses(signal, 'Engineering', 'Alex', 'RECENTLY_REVIEWED'), rows);
+  await getCourses(signal, '', '', 'REVIEW_COUNT_DESC');
+  await getCourses(signal);
+  assert.deepEqual(calls, [
+    '/api/courses?q=Engineering&teacherQ=Alex&sort=RECENTLY_REVIEWED',
+    '/api/courses?sort=REVIEW_COUNT_DESC', '/api/courses',
+  ]);
+  const html = routed(createElement(CoursesSection, { courses: rows, sort: 'RECENTLY_REVIEWED', onSortChange() {},
+    loading: false, error: false, query: '', hasActiveSearch: false, onQueryChange() {}, onRetry() {} }));
+  assert.match(html, /Most reviewed/);
+  assert.match(html, /value="RECENTLY_REVIEWED" selected=""/);
+  assert.match(html, /1 review</);
+  assert.match(html, /22 reviews</);
+  assert.match(html, /No reviews yet/);
+  assert.ok(html.indexOf('Recent course') < html.indexOf('Older course'));
+});
 test('Teacher Profile links to the same Course Details across different terms', () => {
   const html = routed(createElement(TeacherProfileContent, { profile: { id: 7, name: 'Alex Person', courseOfferings:
     ['Fall 2026', 'Spring 2025'].map(academicTerm => ({ courseId: 10, courseCode: 'ABC 100', courseName: 'Alpha Subject', academicTerm })) },
     loading: false, error: '', onRetry() {} }));
   assert.equal((html.match(/href="\/courses\/10"/g) ?? []).length, 2);
+  assert.match(html, /href="\/teachers\/7\/courses\/10\/feedback\?catalogTerm=Fall\+2026"[^>]*>View Feedback/);
+  assert.match(html, /href="\/teachers\/7\/courses\/10\/feedback\?catalogTerm=Spring\+2025"[^>]*>View Feedback/);
   assert.match(html, /Fall 2026/); assert.match(html, /Spring 2025/);
 });
 test('production course and teacher routes remain public', async () => {

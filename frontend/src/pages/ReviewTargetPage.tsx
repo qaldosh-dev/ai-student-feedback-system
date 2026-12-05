@@ -1,5 +1,6 @@
 import StatusBadge from '../components/StatusBadge';
 import EmptyState from '../components/EmptyState';
+import reviewsIllustration from '../assets/reviews-empty.webp';
 import LoadingState from '../components/LoadingState';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
@@ -46,7 +47,9 @@ export default function ReviewTargetPage() {
   // Recheck changed targets/accounts, but retain keyboard focus when only a star changes.
   return <ReviewTargets key={`${currentUser?.id}:${identity.toString()}`} search={search}
     onSelect={target => setQuery(reviewTargetQuery(target))}
-    onSubmitted={reviewId => navigate(`/student/reviews/${reviewId}/status`, { replace: true })} />;
+    onSubmitted={reviewId => navigate(`/student/reviews/${reviewId}/status`, {
+      replace: true, state: { reviewSubmitted: true },
+    })} />;
 }
 
 function ReviewTargets({ search, onSelect, onSubmitted }: SelectionProps) {
@@ -96,42 +99,69 @@ interface SelectionProps {
 }
 
 function TargetDetails({ target }: { target: ReviewEligibility }) {
-  return <>
-    <p><strong>Course:</strong> {target.courseCode} — {target.courseName}</p>
-    <p><strong>Teacher:</strong> {target.teacherName}</p>
-    <p><strong>Academic Term:</strong> {target.academicTerm}</p>
-    <p><strong>Group / Section:</strong> {target.groupSections.join(', ')}</p>
-  </>;
+  return <dl className="verified-course-details">
+    <div><dt>Teacher</dt><dd>{target.teacherName}</dd></div>
+    <div><dt>Group / Section</dt><dd>{target.groupSections.filter(Boolean).join(', ') || 'Not recorded'}</dd></div>
+    <div><dt>Academic Term</dt><dd>{target.academicTerm}</dd></div>
+  </dl>;
+}
+
+function focusSelectedTarget(section: HTMLElement | null) {
+  section?.focus({ preventScroll: true });
+  section?.scrollIntoView({ block: 'start' });
 }
 
 export function ReviewTargetSelection({ rows, reviews, search, onSelect, onSubmitted, account, onSessionExpired }: SelectionProps & { rows: ReviewEligibility[]; reviews: OwnReview[] }) {
   const selection = resolveReviewTarget(rows, search);
   const selectedReview = selection.kind === 'selected' ? existingReview(reviews, selection.target) : undefined;
-  // US20 supplies unique targets in deterministic order; no catalog matching/grouping happens here.
+  const availableTargets = rows.filter(target => !existingReview(reviews, target));
   return <>
     {selection.kind === 'unavailable' && <p className="state-message error-message" role="alert">
-      This course is not available for review. Choose an available course below.
+      This course is not available for review.
+      {availableTargets.length > 0 && ' Choose an available course below.'}
     </p>}
-    {selection.kind === 'selected' && <section className="state-message area-details" aria-labelledby="selected-target-title">
-      <h2 id="selected-target-title">Selected review target</h2>
+    {selection.kind === 'selected' && <section className="state-message area-details review-target-summary" aria-labelledby="selected-target-title"
+      ref={focusSelectedTarget} tabIndex={-1}>
+      <header>
+        <p className="student-meta">Selected review target</p>
+        <div className="verified-course-heading">
+          <span className="course-code">{selection.target.courseCode}</span>
+          <h2 id="selected-target-title">{selection.target.courseName}</h2>
+        </div>
+      </header>
       <TargetDetails target={selection.target} />
       {selectedReview ? <ExistingReviewAction review={selectedReview} />
-        : <ReviewDraftEditor key={`${account?.id}:${reviewTargetQuery(selection.target)}`} target={selection.target} urlRating={readReviewRating(search)} onSubmitted={onSubmitted} account={account} onSessionExpired={onSessionExpired} />}
+        : <div className="review-target-draft">
+          <ReviewDraftEditor key={`${account?.id}:${reviewTargetQuery(selection.target)}`} target={selection.target} urlRating={readReviewRating(search)} onSubmitted={onSubmitted} account={account} onSessionExpired={onSessionExpired} />
+        </div>}
     </section>}
-    {rows.length === 0 ? <EmptyState title="No verified courses are currently available for review." description="Upload and verify your Detailed Schedule to make eligible courses available." action={{ to: "/student/schedules", label: "Upload Schedule" }} /> : <>
-      <p>{rows.length} available review targets</p>
+    {rows.length === 0 ? <EmptyState title="No verified courses are currently available for review."
+      description="Upload your Detailed / Full SDU schedule to see which courses you can review."
+      action={{ to: '/student/schedules', label: 'Upload Schedule' }}
+      illustration={{ src: reviewsIllustration }} /> : availableTargets.length === 0 ? <EmptyState
+      title="You’ve reviewed all available courses"
+      description="Open My Reviews to see your feedback and check its status."
+      action={{ to: '/student/reviews', label: 'My Reviews' }}
+      illustration={{ src: reviewsIllustration }} /> : <>
+      <p className="student-meta">{availableTargets.length} available review {availableTargets.length === 1 ? 'target' : 'targets'}</p>
       <ul className="schedule-list">
-        {rows.map(target => {
+        {availableTargets.map(target => {
           const selected = selection.kind === 'selected' && selection.target === target;
-          const review = existingReview(reviews, target);
-          return <li key={reviewTargetQuery(target).toString()} className={`course-card schedule-card${selected ? ' selected-review-target' : ''}`}>
-            <TargetDetails target={target} />
-            {review ? <ExistingReviewAction review={review} /> : <>
-              <p><span className="student-badge">Not reviewed</span></p>
-              <button type="button" className="account-button" aria-pressed={selected}
-                aria-label={`Review ${target.courseCode}, ${target.teacherName}, ${target.academicTerm}`}
-                onClick={() => { if (!selected) onSelect(target); }}>Review</button>
-            </>}
+          const selectLabel = selected ? 'Selected' : 'Leave Review';
+          return <li key={reviewTargetQuery(target).toString()}
+            className={`course-card schedule-card verified-course-card review-target-card${selected ? ' selected-review-target' : ''}`}>
+            <header className="review-target-heading">
+              <div className="verified-course-heading">
+                <span className="course-code">{target.courseCode}</span>
+                <h2>{target.courseName}</h2>
+              </div>
+            </header>
+            <div className="verified-course-body">
+              <TargetDetails target={target} />
+              <button type="button" className="leave-review-link review-action-primary review-target-action" aria-pressed={selected}
+                aria-label={`${selectLabel}: ${target.courseCode}, ${target.teacherName}, ${target.academicTerm}`}
+                onClick={() => { if (!selected) onSelect(target); }}>{selectLabel}</button>
+            </div>
           </li>;
         })}
       </ul>

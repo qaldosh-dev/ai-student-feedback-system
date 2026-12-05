@@ -5,6 +5,7 @@ import java.util.Map;
 import kz.sdu.feedback.course.dto.CourseDetailsResponse;
 import kz.sdu.feedback.course.dto.CourseResponse;
 import kz.sdu.feedback.course.service.CourseService;
+import kz.sdu.feedback.course.service.CourseService.CatalogSort;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -44,7 +45,14 @@ public class CourseController {
     @GetMapping
     public List<CourseResponse> getCourses(
             @RequestParam(name = "q", required = false) String query,
-            @RequestParam(name = "teacherQ", required = false) String teacherQuery) {
-        return courseService.getCourses(query, teacherQuery);
+            @RequestParam(name = "teacherQ", required = false) String teacherQuery,
+            @RequestParam(name = "sort", required = false) String sort) {
+        CatalogSort order;
+        try {
+            order = sort == null ? CatalogSort.DEFAULT : CatalogSort.valueOf(sort);
+        } catch (IllegalArgumentException invalid) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported course sort.");
+        }
+        return courseService.getCourses(query, teacherQuery, order);
     }
 }

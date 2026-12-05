@@ -42,7 +42,7 @@ test('representative empty lists use helpful, role-appropriate actions', async (
   const { TeacherFeedbackContent } = await load('pages/TeacherFeedbackPage');
   const { TeacherAnalyticsContent } = await load('pages/TeacherAnalyticsPage');
   const { default: Teachers } = await load('components/TeachersSection');
-  assert.match(render(VerifiedCourseCards, { rows: [] }), /Upload Schedule/);
+  assert.match(render(VerifiedCourseCards, { rows: [], eligible: [], reviews: [] }), /Upload Schedule/);
   assert.match(render(MyReviewsContent, { reviews: [], loading: false, error: '', editing: null }), /Review a Course/);
   for (const [Component, props] of [[TeacherFeedbackContent, { groups: [], loading: false, error: '' }],
     [TeacherAnalyticsContent, { data: null, loading: false, error: '' }]]) {
@@ -92,16 +92,19 @@ test('major surfaces share both theme palettes and mobile wrapping rules', async
   const componentCss = css.slice(css.indexOf('font-family:'));
   assert.doesNotMatch(componentCss, /#[0-9a-f]{3,8}\b|color:\s*white|background:\s*white/i);
   for (const rule of ['input, select, textarea', 'overflow-wrap: anywhere', 'minmax(0, 1fr)', '.main-navigation.is-open', '.profile-panel', '.toast-region']) assert.ok(css.includes(rule));
-  assert.match(css, /max-width: 768px/); assert.match(css, /min-width: 320px/);
+  assert.match(css, /max-width: 768px/);
+  assert.doesNotMatch(css, /\bbody\s*\{[^}]*min-width:\s*\d+px/,
+    'The page must fit the available width including when the browser reserves a scrollbar.');
 });
 
 // Execute production handlers/effects with a small deterministic hook harness. No live API or email.
-const instrument = new Set(['ThemeProvider', 'ToastProvider', 'AccountArea', 'SiteLayout', 'ProtectedRoute',
-  'ScheduleUploadForm', 'ReviewDraftEditor', 'PublishedReviewEditor', 'ReviewCorrectionEditor', 'ReviewModerationRetry']);
+const instrument = new Set(['ThemeProvider', 'ToastProvider', 'AccountArea', 'SiteLayout', 'ProtectedRoute', 'GuestRoute',
+  'ScheduleUploadForm', 'ReviewDraftEditor', 'PublishedReviewEditor', 'ReviewCorrectionEditor', 'ReviewModerationRetry',
+  'useReviewChangeAvailability']);
 const runtime = await createServer({ root, server: { middlewareMode: true }, appType: 'custom', logLevel: 'silent', plugins: [{
   name: 'ui-effects', enforce: 'pre',
   transform(code, id) {
-    const name = id.replaceAll('\\', '/').split('/').at(-1)?.replace('.tsx', '');
+    const name = id.replaceAll('\\', '/').split('/').at(-1)?.replace(/\.tsx?$/, '');
     if (!instrument.has(name)) return;
     return code.replaceAll("from 'react';", "from 'virtual:ui-hooks';")
       .replace("from '../auth/AuthContext';", "from 'virtual:ui-auth';")
@@ -117,11 +120,11 @@ const runtime = await createServer({ root, server: { middlewareMode: true }, app
     const prefix = '\0virtual:ui-'; if (!id.startsWith(prefix)) return;
     switch (id.slice(prefix.length)) {
       case 'auth': return 'export const useAuth = () => globalThis.__ui.auth;';
-      case 'router': return 'export const Link = "a"; export const Outlet = () => null; export const useLocation = () => globalThis.__ui.location;';
+      case 'router': return 'export const Link = "a"; export const Navigate = () => null; export const Outlet = () => null; export const useLocation = () => globalThis.__ui.location;';
       case 'toast': return 'export const useToast = () => message => globalThis.__ui.notifications.push(message);';
       case 'upload': return 'export const uploadSchedule = (...args) => globalThis.__ui.action(...args);';
-      case 'reviews': return 'export const correctReview = (...args) => globalThis.__ui.action(...args); export const updatePublishedReview = correctReview; export const retryReviewModeration = correctReview; export class ModerationRetryCooldown extends Error {}';
-      case 'submission': return 'export const completeDraft = () => true; export const createReviewSubmission = () => ({ pending: false, submit: (...args) => globalThis.__ui.action(...args) });';
+      case 'reviews': return 'export const correctReview = (...args) => globalThis.__ui.action(...args); export const updatePublishedReview = correctReview; export const retryReviewModeration = correctReview; export class ModerationRetryCooldown extends Error {}; export class ReviewChangeCooldown extends Error {}';
+      case 'submission': return 'export const completeDraft = () => true; export const feedbackTextChanged = (text, initial) => text.trim() !== initial.trim(); export const createReviewSubmission = () => ({ pending: false, submit: (...args) => globalThis.__ui.action(...args) });';
       case 'draft': return 'export const FEEDBACK_MAX_LENGTH = 2000; export const loadDraft = () => ({ rating: 4, text: "Useful feedback" }); export const saveDraft = () => true; export const validDraft = x => x;';
       case 'hooks': return `
         export { createContext } from 'react';
@@ -158,6 +161,27 @@ function harness(Component, props = {}, roles = ['STUDENT']) {
   const run = () => { globalThis.__ui = h; h.cursor = 0; const node = Component(props); h.pending.splice(0).forEach(fn => fn()); return node; };
   return { h, run, close: () => { h.effects.forEach(effect => effect?.cleanup?.()); delete globalThis.__ui; } };
 }
+
+test('registration and verification both leave the guest page after sign-in or session restoration', async () => {
+  const { default: GuestRoute } = await runLoad('GuestRoute');
+  const routes = await readFile(new URL('../src/main.tsx', import.meta.url), 'utf8');
+  for (const [path, component] of [['register', 'RegisterPage'], ['verify-email', 'VerifyEmailPage']]) {
+    assert.ok(routes.includes(`path="/${path}" element={<GuestRoute><${component} /></GuestRoute>}`));
+  }
+  const form = createElement('form');
+  const app = harness(GuestRoute, { children: form });
+  try {
+    app.h.auth.currentUser = null;
+    app.h.auth.checking = true;
+    assert.notEqual(app.run(), form);
+    app.h.auth.checking = false;
+    assert.equal(app.run(), form);
+    app.h.auth.currentUser = { roles: ['STUDENT'] };
+    assert.deepEqual(app.run().props, { to: '/', replace: true });
+    app.h.auth.currentUser = { roles: [] };
+    assert.deepEqual(app.run().props, { to: '/account-setup', replace: true });
+  } finally { app.close(); }
+});
 
 test('theme defaults to light, toggles DOM/storage, restores both preferences and tolerates blocked storage', async () => {
   const { ThemeProvider, ThemeToggle, readTheme } = await runLoad('ThemeProvider');
@@ -196,7 +220,7 @@ test('toast provider replaces duplicates, auto-closes, and cancels timers on dis
   } finally { app.close(); globalThis.window = savedWindow; }
 });
 
-for (const roles of [['STUDENT'], ['TEACHER'], ['ADMIN'], ['STUDENT', 'TEACHER'], []]) {
+for (const roles of [['STUDENT'], ['TEACHER'], ['ADMIN'], ['STUDENT', 'ADMIN'], ['STUDENT', 'TEACHER'], []]) {
   test(`profile disclosure respects roles ${roles.join('+') || 'none'}, theme, logout, Escape/outside/navigation`, async () => {
     const { default: Account } = await runLoad('AccountArea');
     const savedDocument = globalThis.document; const listeners = new Map();
@@ -208,6 +232,7 @@ for (const roles of [['STUDENT'], ['TEACHER'], ['ADMIN'], ['STUDENT', 'TEACHER']
       open(); const links = elements(node).filter(n => n.props?.to).map(n => n.props.to);
       for (const role of ['STUDENT', 'TEACHER', 'ADMIN']) assert.equal(links.includes('/' + role.toLowerCase()), roles.includes(role));
       assert.equal(links.includes('/teacher/analytics'), roles.includes('TEACHER'));
+      assert.equal(links.includes('/account-setup'), !roles.includes('ADMIN'));
       assert.ok(find(node, n => n.type?.name === 'ThemeToggle'));
       let focused = false; find(node, n => n.props?.['aria-controls'] === 'profile-panel').props.ref.current = { focus: () => { focused = true; } };
       listeners.get('keydown')({ key: 'Escape' }); node = app.run(); assert.equal(focused, true); assert.equal(find(node, n => n.props?.id === 'profile-panel'), undefined);
@@ -217,6 +242,22 @@ for (const roles of [['STUDENT'], ['TEACHER'], ['ADMIN'], ['STUDENT', 'TEACHER']
     } finally { app.close(); globalThis.document = savedDocument; }
   });
 }
+test('Escape closes sign-in and restores focus to its trigger', async () => {
+  const { default: Account } = await runLoad('AccountArea');
+  const app = harness(Account);
+  app.h.auth.currentUser = null;
+  try {
+    let node = app.run();
+    const toggle = () => find(node, n => n.props?.['aria-controls'] === 'sign-in-form');
+    let focused = false;
+    toggle().props.ref.current = { focus: () => { focused = true; } };
+    toggle().props.onClick(); node = app.run();
+    const form = find(node, n => n.props?.id === 'sign-in-form');
+    form.props.onKeyDown({ key: 'Escape', stopPropagation() {} });
+    node = app.run();
+    assert.equal(focused, true); assert.equal(toggle().props['aria-expanded'], false);
+  } finally { app.close(); }
+});
 test('mobile navigation toggles, closes on link/Escape/route and restores focus', async () => {
   const { default: Layout } = await runLoad('SiteLayout'); const app = harness(Layout);
   try {
@@ -255,6 +296,23 @@ test('upload handler emits a single safe success/invalid/error toast and preserv
     }
   } finally { app.close(); }
 });
+test('duplicate schedule opens the existing result without a new upload notification', async () => {
+  const { default: Upload } = await runLoad('ScheduleUploadForm');
+  let created = 0;
+  const app = harness(Upload, { onUploaded: () => created++ });
+  try {
+    app.h.action = async () => ({ id: 17, status: 'VALID', duplicate: true, originalFilename: 'Original.pdf' });
+    let node = app.run();
+    find(node, n => n.props?.type === 'file').props.onChange({ target: { files: [{ name: 'Renamed.pdf', size: 100 }] } });
+    node = app.run();
+    await find(node, n => n.type === 'form').props.onSubmit({ preventDefault() {} });
+    node = app.run();
+    const link = find(node, n => n.props?.to === '/student/schedules/17');
+    assert.equal(link.props.children, 'View existing upload');
+    assert.equal(created, 0);
+    assert.deepEqual(app.h.notifications, []);
+  } finally { app.close(); }
+});
 for (const [component, message, actionProp] of [
   ['ReviewDraftEditor', 'reviewSubmitted', 'onSubmit'], ['PublishedReviewEditor', 'reviewUpdated', 'onSubmit'],
   ['ReviewCorrectionEditor', 'correctionSubmitted', 'onSubmit'], ['ReviewModerationRetry', 'retryCompleted', 'onRetry'],
@@ -264,7 +322,7 @@ for (const [component, message, actionProp] of [
     const savedWindow = globalThis.window; globalThis.window = { setInterval: () => 1, clearInterval() {} };
     const app = harness(Component, { target: {}, initialRating: 4, initialText: 'Useful feedback', reviewId: 1, review: { reviewId: 1, status: 'SUBMITTED', retryAfterSeconds: 0 }, onSaved() {}, onUpdated() {} });
     try {
-      let node = app.run(); if (component === 'ReviewCorrectionEditor') { node.props.onClick(); node = app.run(); }
+      const node = prepareReviewAction(app, component);
       assert.deepEqual(app.h.notifications, []);
       const submit = find(node, n => typeof n.props?.[actionProp] === 'function'); assert.ok(submit);
       await submit.props[actionProp](); await new Promise(resolve => setImmediate(resolve));
@@ -274,10 +332,29 @@ for (const [component, message, actionProp] of [
       review: { reviewId: 1, status: 'SUBMITTED', retryAfterSeconds: 0 }, onSaved() {}, onUpdated() {} });
     try {
       failing.h.action = async () => { throw new Error('raw-sensitive-provider-error'); };
-      let node = failing.run(); if (component === 'ReviewCorrectionEditor') { node.props.onClick(); node = failing.run(); }
+      const node = prepareReviewAction(failing, component);
       await find(node, n => typeof n.props?.[actionProp] === 'function').props[actionProp]();
       await new Promise(resolve => setImmediate(resolve));
       assert.deepEqual(failing.h.notifications, ['reviewError']);
     } finally { failing.close(); globalThis.window = savedWindow; }
   });
+}
+
+function prepareReviewAction(app, component) {
+  const node = app.run();
+  if (component === 'ReviewCorrectionEditor') {
+    find(node, element => element.type === 'button').props.onClick();
+    const form = find(app.run(), element => typeof element.props?.onTextChange === 'function');
+    form.props.onRatingChange(5);
+    assert.equal(find(app.run(), element => typeof element.props?.onTextChange === 'function').props.changed, false);
+    form.props.onTextChange('Corrected feedback');
+    return app.run();
+  }
+  if (component === 'PublishedReviewEditor') {
+    const form = find(node, element => element.props?.draft);
+    assert.equal(form.props.changed, false);
+    form.props.onChange({ ...form.props.draft, rating: 5 });
+    return app.run();
+  }
+  return node;
 }

@@ -5,7 +5,14 @@ are separate data operations. No migration inserts accounts, catalog rows, PDFs 
 
 ## What is authoritative
 
-- `../src/main/resources/db/migration/V1__current_schema.sql` is the complete schema snapshot.
+- `../src/main/resources/db/migration/V1__current_schema.sql` is the baseline schema snapshot.
+- V2 adds administrator decisions for extracted schedule entries. Run `mvn.cmd -Pdb-migrations flyway:migrate` before using US38 on a managed database. V2 checks the table definition if legacy Hibernate startup has already created it.
+- V3 adds the audit table for manual review decisions. Apply V3 before using US39 on a managed database.
+- V4 adds teacher profile requests and administrator decisions. Apply V4 before using teacher account verification on a managed database.
+- V5 adds indexed PDF hashes for schedule upload deduplication. The application hashes older valid files on demand. The migration leaves existing upload records intact.
+- V6 adds the review edit cooldown and correction attempt fields. Existing reviews start without an active cooldown or failed correction attempts.
+- V7 records the resulting status for manual review decisions and fills in the outcome for decisions made before All Reviews was added.
+- V8 adds storage for successful teacher analytics results per version of published feedback.
 - `verify-v1-schema.sql` is a read-only compatibility gate. It raises an error on any
   expected column/type/default/nullability/identity, constraint or index difference.
 - `db-migrations` is an explicit Maven profile, **not** an application dependency.
@@ -111,6 +118,7 @@ Its read-only inspection is not approval to baseline it automatically.
 
    ```powershell
    mvn.cmd -Pdb-migrations flyway:baseline "-Dflyway.baselineVersion=1"
+   mvn.cmd -Pdb-migrations flyway:migrate
    mvn.cmd -Pdb-migrations flyway:info flyway:validate
    ```
 
@@ -120,8 +128,8 @@ Its read-only inspection is not approval to baseline it automatically.
 6. Start FeedbackApplication with active Spring profile `db-managed` (IntelliJ program
    argument `--spring.profiles.active=db-managed` also works). Expect Hibernate validation,
    no migration, no seed, and no import. Keep that profile on subsequent starts.
-7. Repeat the schema gate and compare table counts/content/sequence state. Only the
-   new `flyway_schema_history` should be added by adoption.
+7. Repeat the schema gate and compare table counts, contents, and sequence state.
+   Adoption records Flyway history. V2 through V4 add their workflow tables if absent and preserve existing data.
 
 ## B. Brand-new deployment database
 
@@ -151,7 +159,7 @@ Its read-only inspection is not approval to baseline it automatically.
 
 Ship the pinned Maven profile and SQL migration files with the release/deployment
 checkout used to run migrations. A running application JAR alone does not execute them.
-Future changes use V2, V3, etc. Never edit a V1 already applied to any database.
+Future changes use new versioned migrations. Keep applied migrations intact.
 
 ## Historical scripts
 
@@ -163,7 +171,7 @@ not the current deployment sequence.
 
 ## Tests and failure safety
 
-Normal Maven tests remain H2/create-drop; they do not execute PostgreSQL V1. Run the
+Normal Maven tests remain H2/create-drop and skip PostgreSQL migrations. Run the
 full backend package once when changing mappings/migrations. Separately, on a local
 test server where the supplied user may CREATE DATABASE:
 

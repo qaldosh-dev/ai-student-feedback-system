@@ -71,7 +71,24 @@ export async function selectStudentRole(): Promise<CurrentUser> {
   return (await authPost('/api/account/roles/student', {})).json();
 }
 
-export async function claimTeacher(teacherId: number): Promise<CurrentUser> {
+export interface TeacherClaim {
+  id: number;
+  teacherId: number;
+  teacherName: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+}
+
+export async function getTeacherClaim(signal: AbortSignal): Promise<TeacherClaim | null> {
+  const response = await fetch('/api/account/teacher-claim', {
+    credentials: 'same-origin', signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+  });
+  if (response.status === 401) throw new AccountSessionExpired();
+  if (response.status === 204) return null;
+  if (!response.ok) throw new Error('Could not load your teacher request.');
+  return response.json();
+}
+
+export async function claimTeacher(teacherId: number): Promise<TeacherClaim> {
   return (await authPost('/api/account/teacher-claim', { teacherId })).json();
 }
 

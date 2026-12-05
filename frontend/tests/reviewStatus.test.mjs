@@ -13,33 +13,75 @@ const { ReviewStatusContent } = await server.ssrLoadModule('/src/pages/ReviewSta
 const { getReviewStatus } = await server.ssrLoadModule('/src/api/reviews.ts');
 const data = { reviewId: 7, status: 'SUBMITTED', submittedAt: '2026-09-28T07:00:00Z', courseOfferingId: 100,
   courseCode: 'ABC 100', courseName: 'Alpha Subject', teacherName: 'Alex Example', academicTerm: '2026-2027 1 term', rating: 4,
-  moderatedAt: null, moderationReasons: [], text: null, retryModerationAvailable: true, retryAfterSeconds: 0 };
-const render = (props = {}) => renderToStaticMarkup(createElement(ReviewStatusContent, { data, loading: false, error: '', onRetry() {}, ...props }));
+  moderatedAt: null, moderationReasons: [], text: 'Useful examples', retryModerationAvailable: true, retryAfterSeconds: 0 };
+const render = (props = {}) => renderToStaticMarkup(createElement(ReviewStatusContent, { data, loading: false, error: '', onRetry() {}, onSessionExpired() {}, ...props }));
 
 test('Submitted remains awaiting moderation and never implies publication', () => {
   const html = render();
-  for (const text of ['Your review was submitted successfully.', 'ABC 100', 'Alpha Subject', 'Alex Example', '2026-2027 1 term', '4 / 5', 'Submission Status:', 'Submitted']) assert.ok(html.includes(text));
-  assert.doesNotMatch(html, /Published|Approved|AI checked|Edit|Correct|My Reviews|history|<form|textarea/);
+  for (const text of ['Your feedback was saved', 'ABC 100', 'Alpha Subject', 'Alex Example', '2026-2027 1 term', '4 / 5', 'Submission status', 'Submitted']) assert.ok(html.includes(text));
+  assert.doesNotMatch(html, /Published|Approved|AI checked|Correct|My Reviews|history|<form|textarea/);
+  assert.match(html, /Edit Review/);
   assert.match(html, /Retry Moderation/);
   assert.match(html, /awaiting moderation/);
+  assert.match(html, /Useful examples/);
 });
-test('Published shows successful moderation without correction controls', () => {
+test('Published shows the full feedback and opens the published edit action', () => {
   const html = render({ data: { ...data, status: 'PUBLISHED', moderatedAt: '2026-10-06T01:00:00Z' } });
   assert.match(html, /Published/); assert.match(html, /passed moderation/);
-  assert.doesNotMatch(html, /awaiting moderation|<form|textarea|button/);
+  assert.match(html, /Your feedback/); assert.match(html, /Useful examples/); assert.match(html, /Edit Review/);
+  assert.doesNotMatch(html, /awaiting moderation|Fix Feedback|Retry Moderation|<form|textarea/);
 });
-test('Needs correction displays backend-defined reasons and Edit Feedback, without provider internals', () => {
+test('edit shortcut opens the editor for published and submitted reviews', () => {
+  const published = render({ startEditing: true, data: { ...data, status: 'PUBLISHED' } });
+  assert.match(published, /Useful examples<\/textarea>/);
+  assert.match(published, /Save Changes/);
+  assert.doesNotMatch(published, /review-detail-feedback">Useful examples/);
+  const submitted = render({ startEditing: true });
+  assert.match(submitted, /Useful examples<\/textarea>/);
+  assert.match(submitted, /Save changes before moderation finishes/);
+  for (const status of ['NEEDS_CORRECTION', 'REJECTED']) {
+    assert.doesNotMatch(render({ startEditing: true, data: { ...data, status } }), /<textarea|Save Changes/);
+  }
+  assert.doesNotMatch(render({ startEditing: true, data: null }), /<textarea/);
+});
+test('Needs correction displays backend-defined reasons and Fix Feedback, without provider internals', () => {
   const html = render({ data: { ...data, status: 'NEEDS_CORRECTION', text: 'Flagged feedback', moderationReasons: [
     { category: 'THREAT', message: 'Remove threatening language.' },
     { category: 'PERSONAL_INSULT', message: 'Remove personal insults and focus on the learning experience.' },
   ], rawResponse: 'private provider payload', email: 'private@example.test' } });
   assert.match(html, /Needs Correction/); assert.match(html, /Remove threatening language/); assert.match(html, /Remove personal insults/);
-  assert.match(html, /Edit Feedback/);
+  assert.match(html, /Fix Feedback/);
+  assert.match(html, /Flagged feedback/);
   assert.doesNotMatch(html, /private provider|private@example|<form|textarea/);
 });
-test('only safe explicit DTO fields are rendered even if extra identity data arrives', () => {
-  const html = render({ data: { ...data, authorId: 123456, email: 'private@example.test', author: { name: 'Private Person' }, text: 'Private feedback' } });
-  assert.doesNotMatch(html, /123456|private@example|Private Person|Private feedback/);
+test('renders the owner feedback as text and ignores extra identity fields', () => {
+  const html = render({ data: { ...data, authorId: 123456, email: 'private@example.test', author: { name: 'Private Person' }, text: '<script>example</script>\nMore feedback' } });
+  assert.match(html, /&lt;script&gt;example&lt;\/script&gt;\nMore feedback/);
+  assert.doesNotMatch(html, /123456|private@example|Private Person|<script>/);
+});
+test('rejected feedback shows the decision without a submission success message', () => {
+  const html = render({ data: { ...data, status: 'REJECTED', moderationReasons: [
+    { category: 'THREAT', message: 'Remove threatening language.' },
+  ] } });
+  assert.match(html, /An administrator rejected this feedback/);
+  assert.match(html, /Remove threatening language/);
+  assert.match(html, /Useful examples/);
+  assert.doesNotMatch(html, /submitted successfully|Retry Moderation|Edit Review|Fix Feedback/);
+});
+test('details put the complete feedback below the heading and before metadata and moderation', () => {
+  const feedback = 'First paragraph.\n\n' + 'Long feedback. '.repeat(40) + 'Last line.';
+  const html = render({ data: { ...data, text: feedback } });
+  assert.match(html, /<header[^>]*>[\s\S]*?class="course-code">ABC 100<\/span><h2>Alpha Subject<\/h2>[\s\S]*?★★★★☆[\s\S]*?Submitted<\/span><\/div><\/header>/);
+  assert.match(html, /class="review-detail-meta"[\s\S]*?<time dateTime="2026-09-28T07:00:00Z"/i);
+  assert.match(html, /class="review-detail-moderation"[\s\S]*?awaiting moderation/);
+  assert.ok(html.includes(`class="review-text review-detail-feedback">${feedback}</p>`));
+  assert.ok(html.indexOf('Last line.') < html.indexOf('class="review-detail-meta"'));
+  assert.ok(html.indexOf('class="review-detail-meta"') < html.indexOf('Retry Moderation'));
+});
+test('shows the submission confirmation on arrival after creating a review', () => {
+  assert.match(render({ justSubmitted: true }), /role="status">Your review was submitted successfully/);
+  assert.doesNotMatch(render(), /submitted successfully/);
+  assert.doesNotMatch(render({ justSubmitted: true, data: null }), /submitted successfully/);
 });
 test('loading hides old data', () => {
   const html = render({ loading: true });

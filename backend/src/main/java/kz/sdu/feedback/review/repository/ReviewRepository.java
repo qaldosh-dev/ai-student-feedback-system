@@ -1,7 +1,11 @@
 package kz.sdu.feedback.review.repository;
 
 import kz.sdu.feedback.review.entity.Review;
+import kz.sdu.feedback.review.entity.ReviewStatus;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Slice;
 import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.List;
 import java.util.Optional;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Lock;
@@ -9,11 +13,19 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface ReviewRepository extends JpaRepository<Review, Long> {
-    @Query("select r.text from Review r join r.courseOffering o where o.teacher.id = :teacherId "
+    @Query("select r.id as id, r.rating as rating, r.text as text, coalesce(r.moderatedAt, r.createdAt) as publishedAt "
+            + "from Review r join r.courseOffering o where o.teacher.id = :teacherId "
             + "and o.course.id = :courseId and r.academicTerm = :term "
             + "and r.status = kz.sdu.feedback.review.entity.ReviewStatus.PUBLISHED order by r.id")
-    java.util.List<String> findPublishedSentimentTexts(@Param("teacherId") Long teacherId,
+    java.util.List<AnalysisReview> findPublishedAnalysisReviews(@Param("teacherId") Long teacherId,
             @Param("courseId") Long courseId, @Param("term") String term, org.springframework.data.domain.Pageable limit);
+
+    interface AnalysisReview {
+        long getId();
+        int getRating();
+        String getText();
+        java.time.Instant getPublishedAt();
+    }
 
     // Counts are internal to the privacy policy; small counts are never serialized.
     @Query("select o.course.id as courseId, r.academicTerm as academicTerm, count(distinct r.id) as reviewCount "
@@ -26,6 +38,35 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
         Long getCourseId();
         String getAcademicTerm();
         long getReviewCount();
+    }
+
+    @Query("""
+            select o.course.id as courseId, count(r.id) as publishedReviewCount
+            from Review r join r.courseOffering o
+            where o.teacher.id = :teacherId
+              and r.status = kz.sdu.feedback.review.entity.ReviewStatus.PUBLISHED
+            group by o.course.id
+            """)
+    java.util.List<PublishedCourseReviewCount> findPublishedCourseReviewCounts(@Param("teacherId") Long teacherId);
+
+    interface PublishedCourseReviewCount {
+        Long getCourseId();
+        long getPublishedReviewCount();
+    }
+
+    @Query("""
+            select o.teacher.id as teacherId, avg(r.rating) as averageRating, count(r.id) as publishedReviewCount
+            from Review r join r.courseOffering o
+            where o.course.id = :courseId
+              and r.status = kz.sdu.feedback.review.entity.ReviewStatus.PUBLISHED
+            group by o.teacher.id
+            """)
+    java.util.List<PublishedCourseTeacherRating> findPublishedCourseTeacherRatings(@Param("courseId") Long courseId);
+
+    interface PublishedCourseTeacherRating {
+        Long getTeacherId();
+        Double getAverageRating();
+        long getPublishedReviewCount();
     }
 
     // Same teacher-wide PUBLISHED scope as US12; each review contributes once.
@@ -115,9 +156,33 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
     java.util.List<Review> findOwnHistory(@Param("email") String email);
 
     Optional<Review> findByIdAndAuthorEmail(Long id, String email);
+
+    @Query("""
+            select r from Review r join fetch r.courseOffering o join fetch o.course join fetch o.teacher
+            where r.status = kz.sdu.feedback.review.entity.ReviewStatus.NEEDS_CORRECTION
+               or (r.status = kz.sdu.feedback.review.entity.ReviewStatus.SUBMITTED
+                   and coalesce(r.lastModerationAttemptAt, r.createdAt) <= :pendingBefore)
+            order by r.createdAt, r.id
+            """)
+    Slice<Review> findModerationQueue(java.time.Instant pendingBefore, Pageable page);
+
+    @Query("""
+            select r from Review r join fetch r.courseOffering o join fetch o.course c join fetch o.teacher t
+            where (:status is null or r.status = :status)
+              and (locate(:course, lower(c.code)) > 0 or locate(:course, lower(c.name)) > 0)
+              and locate(:teacher, lower(t.name)) > 0
+            order by r.createdAt desc, r.id desc
+            """)
+    Slice<Review> findAdminReviews(ReviewStatus status, String course, String teacher, Pageable page);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from Review r where r.id = :id")
     Optional<Review> findForModerationUpdate(@Param("id") Long id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select r from Review r where r.author.id = :authorId and r.courseOffering.teacher.id = :teacherId order by r.id")
+    List<Review> findByAuthorAndTeacherForUpdate(@Param("authorId") Long authorId, @Param("teacherId") Long teacherId);
+
     boolean existsByAuthorIdAndCourseOfferingIdAndAcademicTerm(Long authorId, Long offeringId, String academicTerm);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

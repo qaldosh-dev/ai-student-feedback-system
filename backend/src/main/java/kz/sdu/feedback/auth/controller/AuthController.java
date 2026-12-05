@@ -2,7 +2,9 @@ package kz.sdu.feedback.auth.controller;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.util.HashSet;
 import java.util.Map;
+import kz.sdu.feedback.user.entity.UserRole;
 import kz.sdu.feedback.auth.dto.CurrentUser;
 import kz.sdu.feedback.auth.service.AccountDetailsService;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
@@ -62,7 +64,15 @@ public class AuthController {
         // Bind the editor's CSRF token to the same session that supplied its account identity.
         response.setHeader(csrf.getHeaderName(), csrf.getToken());
         response.setHeader("Cache-Control", "no-store");
-        return accounts.currentUser(authentication.getName());
+        var user = accounts.currentUser(authentication.getName());
+        // Remote approval does not elevate a session issued before that decision.
+        if (user.roles().contains(UserRole.TEACHER) && authentication.getAuthorities().stream()
+                .noneMatch(authority -> authority.getAuthority().equals("ROLE_TEACHER"))) {
+            var roles = new HashSet<>(user.roles());
+            roles.remove(UserRole.TEACHER);
+            return new CurrentUser(user.id(), user.email(), roles, user.emailVerified(), null);
+        }
+        return user;
     }
 
     @GetMapping("/csrf")

@@ -20,7 +20,10 @@ public interface TeacherRepository extends JpaRepository<Teacher, Long> {
     // Aggregate once per teacher, across ALL courses/terms. EXISTS filters teachers without
     // narrowing the aggregates or multiplying reviews when several offerings match a course.
     @Query(value = """
-            select t.* from teachers t
+            select t.id, t.name, t.department,
+                   feedback.average_rating as "averageRating",
+                   coalesce(feedback.review_count, 0) as "publishedReviewCount"
+            from teachers t
             left join (
                 select o.teacher_id, avg(cast(r.rating as double precision)) as average_rating,
                        count(r.id) as review_count
@@ -36,27 +39,24 @@ public interface TeacherRepository extends JpaRepository<Teacher, Long> {
                          or position(lower(:course) in lower(c.name)) > 0)
               ))
             order by
-                case when feedback.review_count is null then 1 else 0 end,
+                case when :sort not in ('NAME_ASC', 'NAME_DESC') and feedback.review_count is null then 1 else 0 end,
+                case when :sort in ('RATING_ASC', 'RATING_DESC') and feedback.review_count < 3 then 1 else 0 end,
                 case when :sort = 'RATING_DESC' then feedback.average_rating end desc,
                 case when :sort = 'RATING_ASC' then feedback.average_rating end asc,
+                case when :sort in ('RATING_ASC', 'RATING_DESC') then feedback.review_count end desc,
                 case when :sort = 'REVIEW_COUNT_DESC' then feedback.review_count end desc,
+                case when :sort = 'NAME_DESC' then t.name end desc,
                 t.name asc, t.id asc
             """, nativeQuery = true)
-    List<Teacher> findByPublishedFeedbackOrder(@Param("name") String name,
-                                              @Param("course") String course,
-                                              @Param("sort") String sort);
+    List<CatalogTeacher> findCatalogTeachers(@Param("name") String name,
+                                             @Param("course") String course,
+                                             @Param("sort") String sort);
 
-    // EXISTS avoids duplicates from multiple offerings; LOCATE matches literal text.
-    @Query("""
-            select t from Teacher t
-            where locate(lower(:name), lower(t.name)) > 0
-              and exists (
-                  select o.id from CourseOffering o
-                  where o.teacher = t
-                    and (locate(lower(:course), lower(o.course.code)) > 0
-                         or locate(lower(:course), lower(o.course.name)) > 0)
-              )
-            """)
-    List<Teacher> findMatchingTeachers(@Param("name") String name,
-                                       @Param("course") String course, Sort sort);
+    interface CatalogTeacher {
+        Long getId();
+        String getName();
+        String getDepartment();
+        Double getAverageRating();
+        long getPublishedReviewCount();
+    }
 }

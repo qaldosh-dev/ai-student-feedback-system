@@ -73,8 +73,9 @@ class ReviewStatusTest {
                 .andExpect(jsonPath("$.courseCode").value("ABC 100"))
                 .andExpect(jsonPath("$.teacherName").value("Alex Person"))
                 .andExpect(jsonPath("$.academicTerm").value("2026-2027 1 term"))
-                .andExpect(jsonPath("$.rating").value(4)).andReturn().getResponse().getContentAsString();
-        assertEquals(Set.of("reviewId", "status", "submittedAt", "courseOfferingId", "courseCode", "courseName", "teacherName", "academicTerm", "rating", "moderatedAt", "moderationReasons", "text", "retryModerationAvailable", "retryAfterSeconds"), json.readTree(response).propertyNames());
+                .andExpect(jsonPath("$.rating").value(4))
+                .andExpect(jsonPath("$.text").value("Useful examples")).andReturn().getResponse().getContentAsString();
+        assertEquals(Set.of("reviewId", "status", "submittedAt", "courseOfferingId", "courseCode", "courseName", "teacherName", "academicTerm", "rating", "moderatedAt", "moderationReasons", "text", "retryModerationAvailable", "retryAfterSeconds", "publishedEditAvailableAt", "correctionAttemptsRemaining", "correctionsAvailableAt"), json.readTree(response).propertyNames());
         assertFalse(response.contains(EMAIL)); assertFalse(response.contains("unused"));
         assertEquals(service.status(EMAIL, reviewId), service.status(EMAIL, reviewId));
         em.flush(); em.clear();
@@ -92,6 +93,7 @@ class ReviewStatusTest {
         var missing = mvc.perform(get("/api/student/reviews/999999/status").with(user(EMAIL).roles("STUDENT")))
                 .andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString();
         assertEquals(missing, other);
+        assertFalse(other.contains("Useful examples"));
         assertEquals("Review not found.", json.readTree(other).get("message").asText());
     }
     @Test void unauthenticated401() throws Exception { mvc.perform(get(url())).andExpect(status().isUnauthorized()); }

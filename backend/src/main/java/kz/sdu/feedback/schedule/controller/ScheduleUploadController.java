@@ -38,7 +38,8 @@ public class ScheduleUploadController {
                 || files.get("file").size() != 1) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Send exactly one file named 'file', without extra fields.");
         }
-        return ResponseEntity.status(HttpStatus.CREATED).body(uploads.upload(authentication.getName(), files.getFirst("file")));
+        var result = uploads.upload(authentication.getName(), files.getFirst("file"));
+        return ResponseEntity.status(result.duplicate() ? HttpStatus.OK : HttpStatus.CREATED).body(result);
     }
 
     @ExceptionHandler(ResponseStatusException.class)

@@ -13,6 +13,8 @@ export default function AccountArea() {
   const [profileOpen, setProfileOpen] = useState(false);
   const area = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const signInTrigger = useRef<HTMLButtonElement>(null);
+  const emailInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => { setProfileOpen(false); }, [location.key, currentUser?.email]);
   useEffect(() => {
@@ -34,6 +36,10 @@ export default function AccountArea() {
   useEffect(() => {
     if (location.state?.signIn) setShowForm(true);
   }, [location.key, location.state]);
+
+  useEffect(() => {
+    if (showForm && !currentUser) emailInput.current?.focus();
+  }, [showForm, currentUser]);
 
   async function handleSignIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -88,7 +94,7 @@ export default function AccountArea() {
             {currentUser.roles.includes('STUDENT') && <Link to="/student">Student Area</Link>}
             {currentUser.roles.includes('TEACHER') && <><Link to="/teacher">Teacher Area</Link><Link to="/teacher/feedback">Teacher Feedback</Link><Link to="/teacher/analytics">Teacher Analytics</Link></>}
             {currentUser.roles.includes('ADMIN') && <Link to="/admin">Admin Area</Link>}
-            {currentUser.emailVerified && <Link to="/account-setup">Account setup</Link>}
+            {currentUser.emailVerified && !currentUser.roles.includes('ADMIN') && <Link to="/account-setup">Account setup</Link>}
           </nav>
           <ThemeToggle />
           <button className="account-button" disabled={busy} onClick={handleSignOut}>
@@ -101,15 +107,20 @@ export default function AccountArea() {
         <>
           <ThemeToggle />
           <Link to="/register" onClick={() => setShowForm(false)}>Register</Link>
-          <button className="account-button" aria-expanded={showForm} aria-controls="sign-in-form"
+          <button className="account-button" ref={signInTrigger} aria-expanded={showForm} aria-controls="sign-in-form"
             disabled={busy} onClick={() => { setShowForm(!showForm); setError(''); }}>
             {showForm ? 'Close' : 'Sign In'}
           </button>
           {showForm && (
-            <form id="sign-in-form" className="sign-in-form" onSubmit={handleSignIn}>
+            <form id="sign-in-form" className="sign-in-form" onSubmit={handleSignIn} onKeyDown={event => {
+              if (event.key !== 'Escape' || busy) return;
+              event.stopPropagation();
+              setShowForm(false);
+              signInTrigger.current?.focus();
+            }}>
               <h2>Sign In</h2>
               <label htmlFor="account-email">Email</label>
-              <input id="account-email" name="email" type="email" autoComplete="username" required disabled={busy} />
+              <input id="account-email" ref={emailInput} name="email" type="email" autoComplete="username" required disabled={busy} />
               <label htmlFor="account-password">Password</label>
               <input id="account-password" name="password" type="password" autoComplete="current-password" required disabled={busy} />
               {error && <p className="account-error" role="alert">{error}</p>}

@@ -1,29 +1,36 @@
 export interface Teacher {
   id: number;
   name: string;
-  department: string;
+  department: string | null;
+  averageRating: number | null;
+  publishedReviewCount: number;
 }
 
 export type TeacherSort = 'NAME_ASC' | 'NAME_DESC' | 'RATING_DESC' | 'RATING_ASC'
   | 'REVIEW_COUNT_DESC' | 'HAS_FEEDBACK_FIRST';
 
+export type CourseSort = 'DEFAULT' | 'REVIEW_COUNT_DESC' | 'RECENTLY_REVIEWED';
+
 export interface Course {
   id: number;
   code: string;
   name: string;
+  publishedReviewCount: number;
 }
 
 export interface TeacherProfile {
   id: number;
   name: string;
-  courseOfferings: { courseId: number; courseCode: string; courseName: string; academicTerm: string }[];
+  department: string | null;
+  courseOfferings: { courseId: number; courseCode: string; courseName: string; academicTerm: string; publishedReviewCount: number }[];
 }
 
 export interface CourseDetails {
   courseId: number;
   courseCode: string;
   courseName: string;
-  teacherOfferings: { teacherId: number; teacherName: string; academicTerm: string }[];
+  publishedReviewCount?: number;
+  teacherOfferings: { teacherId: number; teacherName: string; academicTerm: string; averageRating?: number | null; publishedReviewCount?: number }[];
 }
 
 export async function getCourseDetails(courseId: string, signal: AbortSignal): Promise<CourseDetails | null> {
@@ -60,10 +67,11 @@ export async function getTeachers(signal: AbortSignal, query = '', courseQuery =
   return response.json();
 }
 
-export async function getCourses(signal: AbortSignal, query = '', teacherQuery = ''): Promise<Course[]> {
+export async function getCourses(signal: AbortSignal, query = '', teacherQuery = '', sort: CourseSort = 'DEFAULT'): Promise<Course[]> {
   const search = new URLSearchParams();
   if (query.trim()) search.set('q', query.trim());
   if (teacherQuery.trim()) search.set('teacherQ', teacherQuery.trim());
+  if (sort !== 'DEFAULT') search.set('sort', sort);
   const response = await fetch(`/api/courses${search.size ? `?${search}` : ''}`, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
   });

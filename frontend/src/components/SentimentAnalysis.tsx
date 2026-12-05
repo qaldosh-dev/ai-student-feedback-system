@@ -37,17 +37,25 @@ export function SentimentContent({ data, loading, onRetry }: {
   data: TeacherSentiment | null; loading: boolean; onRetry: () => void;
 }) {
   if (!loading && data?.privacyThresholdMet === false) return <AnalyticsPrivacyNotice />;
-  return <section aria-labelledby="sentiment-heading">
+  return <section className="teacher-analytics-section" aria-labelledby="sentiment-heading">
     <h2 id="sentiment-heading">Sentiment Analysis</h2>
-    {loading ? <LoadingState label="Analyzing published feedback…" />
-      : data?.status === 'AVAILABLE' && data.analysisAvailable && data.overallSentiment ? <div className="state-message">
-        <StatusBadge status={data.status} />
-        <p><strong>Overall sentiment:</strong> {labels[data.overallSentiment]}</p>
-        <p>Positive: {data.positivePercentage}%</p>
-        <p>Neutral: {data.neutralPercentage}%</p>
-        <p>Negative: {data.negativePercentage}%</p>
-        <p>Based on {data.analyzedReviewCount} published reviews</p>
-      </div> : <div className="state-message" role="status">
+    {loading ? <LoadingState label="Analyzing published feedback…" cards={1} />
+      : data?.status === 'AVAILABLE' && data.analysisAvailable && data.overallSentiment ? <>
+        <div className="analytics-sentiment-meta">
+          <strong>{labels[data.overallSentiment]}</strong>
+          <span>Based on {data.analyzedReviewCount} published reviews</span>
+        </div>
+        <ul className="analytics-sentiment-bars">
+          {[
+            { label: 'Positive', tone: 'positive', percent: data.positivePercentage },
+            { label: 'Neutral', tone: 'neutral', percent: data.neutralPercentage },
+            { label: 'Negative', tone: 'negative', percent: data.negativePercentage },
+          ].map(({ label, tone, percent }) => <li key={tone} data-tone={tone}>
+            <div><span>{label}</span><strong>{percent}%</strong></div>
+            <span className="analytics-sentiment-track" aria-hidden="true"><span style={{ width: `${percent}%` }} /></span>
+          </li>)}
+        </ul>
+      </> : <div className="analytics-section-status" role="status">
         {data?.status === 'UNAVAILABLE' && <StatusBadge status={data.status} />}
         <p>Sentiment analysis is temporarily unavailable.</p>
         <button type="button" onClick={onRetry}>Retry</button>

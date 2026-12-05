@@ -12,6 +12,7 @@ const server = await createServer({ root, server: { middlewareMode: true }, appT
 after(() => server.close());
 const { default: Dashboard } = await server.ssrLoadModule('/src/components/StudentDashboard.tsx');
 const { default: BackLink } = await server.ssrLoadModule('/src/components/StudentBackLink.tsx');
+const { default: UploadGuide } = await server.ssrLoadModule('/src/components/ScheduleUploadGuide.tsx');
 const { ScheduleUploadCards } = await server.ssrLoadModule('/src/components/ScheduleUploadList.tsx');
 const { ExtractedEntryCards } = await server.ssrLoadModule('/src/pages/ScheduleDetailsPage.tsx');
 const { ReviewTargetSelection, reviewTargetQuery } = await server.ssrLoadModule('/src/pages/ReviewTargetPage.tsx');
@@ -40,6 +41,12 @@ test('back controls are styled semantic links with correct destinations', () => 
   const html = render(BackLink, { to: '/student/schedules', children: 'Back to Schedule Uploads' });
   assert.match(html, /href="\/student\/schedules"/); assert.match(html, /Back to Schedule Uploads/); assert.doesNotMatch(html, /<button|tabindex="-1"/);
 });
+test('schedule guide has accessible controls and readable export instructions', () => {
+  const html = render(UploadGuide);
+  assert.match(html, /<details[^>]*><summary>How to get your schedule PDF<\/summary>/);
+  assert.match(html, /<img[^>]*schedule-export-controls\.png[^>]*alt="[^"]*Details[^"]*Print/);
+  assert.match(html, /<strong>Details<\/strong>[\s\S]*<strong>Print<\/strong>[\s\S]*<strong>Save as PDF<\/strong>/);
+});
 test('all Student detail pages use the common back control', async () => {
   for (const page of ['ScheduleDetailsPage', 'VerifiedCoursesPage', 'ReviewTargetPage', 'MyReviewsPage', 'ReviewStatusPage']) {
     const code = await readFile(new URL(`../src/pages/${page}.tsx`, import.meta.url), 'utf8');
@@ -61,29 +68,30 @@ test('entry badges retain Verified, Pending reason, Not checked and complete sec
   for (const value of ['status-badge status-success', 'status-badge status-warning', 'Not checked', '15-P', 'their relationship was not found']) assert.ok(html.includes(value));
   assert.doesNotMatch(html, /Rejected|practice|lecture/);
 });
-test('no existing review offers Review and selected target gets the existing create editor', () => {
-  assert.match(selection([]), />Review<\/button>/);
+test('no existing review offers Leave Review and selected target gets the existing create editor', () => {
+  assert.match(selection([]), />Leave Review<\/button>/);
   assert.match(selection([], reviewTargetQuery(target).toString()), /<textarea/);
 });
 for (const [status, label, href] of [
-  ['PUBLISHED', 'Edit Review', '/student/reviews?edit=7'],
+  ['PUBLISHED', 'Edit Review', '/student/reviews/7/status?edit=1'],
   ['NEEDS_CORRECTION', 'Fix Feedback', '/student/reviews/7/status'],
-  ['SUBMITTED', 'View Status', '/student/reviews/7/status'],
+  ['SUBMITTED', 'View Review', '/student/reviews/7/status'],
+  ['REJECTED', 'View Review', '/student/reviews/7/status'],
 ]) {
-  test(`${status}: correct action before selection and on direct create URL, never a blank editor`, () => {
+  test(`${status}: hidden from selection, with the correct existing action on a direct create URL`, () => {
     const current = { ...review, status };
     assert.equal(reviewAction(current).label, label); assert.equal(reviewAction(current).href, href);
-    for (const query of ['', reviewTargetQuery(target).toString()]) {
-      const html = selection([current], query);
-      assert.ok(html.includes(`href="${href}"`)); assert.ok(html.includes(label));
-      assert.doesNotMatch(html, /<textarea|Submit Review|>Review<\/button>|rating-star/);
-    }
+    const list = selection([current]);
+    assert.match(list, /You’ve reviewed all available courses/);
+    assert.doesNotMatch(list, /review-target-card|<textarea/);
+    const direct = selection([current], reviewTargetQuery(target).toString());
+    assert.ok(direct.includes(`href="${href}"`)); assert.ok(direct.includes(label));
+    assert.doesNotMatch(direct, /<textarea|Submit Review|>Leave Review<\/button>|rating-star/);
   });
-  test(`${status}: refreshed history and My Reviews use the same primary action`, () => {
+  test(`${status}: the history links to the existing review`, () => {
     const reviews = JSON.parse(JSON.stringify([{ ...review, status }]));
-    assert.ok(selection(reviews).includes(label));
-    const html = render(MyReviewsContent, { reviews, loading: false, error: '', editing: null, onEdit() {}, onCancel() {}, onRefresh() {}, onSessionExpired() {} });
-    assert.ok(html.includes(label));
+    const html = render(MyReviewsContent, { reviews, loading: false, error: '', editing: null, onCancel() {}, onRefresh() {}, onSessionExpired() {} });
+    assert.ok(html.includes(status === 'PUBLISHED' ? 'View Review' : label));
   });
 }
 test('stable target identity keeps other offerings/teachers and exact terms distinct, ignoring sections and display names', () => {
@@ -96,7 +104,7 @@ test('published deep link selects only the owned current published review and pr
   assert.equal(requestedReviewEdit([review], 'edit=7'), 7);
   for (const query of ['edit=99', 'edit=7&edit=7', 'edit=07', 'edit=abc']) assert.equal(requestedReviewEdit([review], query), null);
   for (const status of ['SUBMITTED', 'NEEDS_CORRECTION']) assert.equal(requestedReviewEdit([{ ...review, status }], 'edit=7'), null);
-  const html = render(MyReviewsContent, { reviews: [review], loading: false, error: '', editing: requestedReviewEdit([review], 'edit=7'), onEdit() {}, onCancel() {}, onRefresh() {}, onSessionExpired() {} });
+  const html = render(MyReviewsContent, { reviews: [review], loading: false, error: '', editing: requestedReviewEdit([review], 'edit=7'), onCancel() {}, onRefresh() {}, onSessionExpired() {} });
   assert.match(html, /Existing feedback<\/textarea>/); assert.match(html, /Your rating: 4 \/ 5/); assert.match(html, /Save Changes/); assert.doesNotMatch(html, /Submit Review/);
 });
 

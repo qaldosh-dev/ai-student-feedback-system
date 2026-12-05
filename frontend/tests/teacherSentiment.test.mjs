@@ -25,8 +25,12 @@ function elements(node) {
 
 test('aggregate section shows overall, all percentages and sample size', () => {
   const html = render();
-  for (const text of ['Sentiment Analysis', 'Mostly Positive', 'Positive: 70%', 'Neutral: 20%', 'Negative: 10%', 'Based on 10 published reviews'])
+  for (const text of ['Sentiment Analysis', 'Mostly Positive', 'Based on 10 published reviews'])
     assert.ok(html.includes(text), text);
+  for (const [label, percent] of [['Positive', 70], ['Neutral', 20], ['Negative', 10]]) {
+    assert.ok(html.includes(`<span>${label}</span><strong>${percent}%</strong>`));
+    assert.ok(html.includes(`aria-hidden="true"><span style="width:${percent}%"`));
+  }
   assert.doesNotMatch(html, /<canvas|<svg|<select|<input|Review 1|topics|summary|trend/i);
 });
 for (const [value, label] of [['MOSTLY_NEUTRAL','Mostly Neutral'], ['MOSTLY_NEGATIVE','Mostly Negative'], ['MIXED','Mixed']])
@@ -88,7 +92,7 @@ test('valid US31 selection mounts keyed sentiment; effects reload, cancel stale 
   const page = await readFile(new URL('../src/pages/TeacherAnalyticsPage.tsx', import.meta.url), 'utf8');
   const section = await readFile(new URL('../src/components/SentimentAnalysis.tsx', import.meta.url), 'utf8');
   assert.match(page, /if \(loading \|\| error \|\| data\?\.selectedCourseId == null \|\| data.selectedAcademicTerm == null\) return null/);
-  assert.match(page, /<SentimentAnalysis key=\{`\$\{data.selectedCourseId\}:\$\{data.selectedAcademicTerm\}`\}/);
+  assert.match(page, /className="teacher-analytics-report" key=\{JSON.stringify\(\[data.selectedCourseId, data.selectedAcademicTerm\]\)\}/);
   assert.match(page, /courseId=\{data.selectedCourseId\} term=\{data.selectedAcademicTerm\}/);
   assert.match(section, /getTeacherSentiment\(courseId, term, controller.signal\)/);
   assert.match(section, /\[courseId, term, attempt, expireSession, onPrivacyProtected\]/);

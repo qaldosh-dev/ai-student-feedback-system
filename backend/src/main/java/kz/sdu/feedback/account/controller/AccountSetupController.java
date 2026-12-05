@@ -5,6 +5,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.util.Map;
 import kz.sdu.feedback.account.service.AccountSetupService;
+import kz.sdu.feedback.account.service.TeacherClaimService;
+import kz.sdu.feedback.account.service.TeacherClaimService.ClaimStatus;
 import kz.sdu.feedback.auth.dto.CurrentUser;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
@@ -23,12 +25,15 @@ import org.springframework.web.server.ResponseStatusException;
 @org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication(type = org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication.Type.SERVLET)
 public class AccountSetupController {
     private final AccountSetupService setup;
+    private final TeacherClaimService claims;
     private final HttpSessionSecurityContextRepository contexts;
     private final SessionAuthenticationStrategy sessions;
 
-    public AccountSetupController(AccountSetupService setup, HttpSessionSecurityContextRepository contexts,
+    public AccountSetupController(AccountSetupService setup, TeacherClaimService claims,
+                                  HttpSessionSecurityContextRepository contexts,
                                   SessionAuthenticationStrategy sessions) {
         this.setup = setup;
+        this.claims = claims;
         this.contexts = contexts;
         this.sessions = sessions;
     }
@@ -46,10 +51,16 @@ public class AccountSetupController {
         return refreshSession(setup.selectStudent(authentication.getName()), request, response);
     }
 
+    @GetMapping("/teacher-claim")
+    public ResponseEntity<ClaimStatus> latestClaim(Authentication authentication) {
+        var claim = claims.latest(authentication.getName());
+        if (claim == null) return ResponseEntity.noContent().build();
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(claim);
+    }
+
     @PostMapping("/teacher-claim")
-    public CurrentUser teacher(@RequestBody ClaimRequest input, Authentication authentication,
-                               HttpServletRequest request, HttpServletResponse response) {
-        return refreshSession(setup.claimTeacher(authentication.getName(), input.teacherId()), request, response);
+    public ClaimStatus teacher(@RequestBody ClaimRequest input, Authentication authentication) {
+        return claims.request(authentication.getName(), input.teacherId());
     }
 
     private CurrentUser refreshSession(CurrentUser user, HttpServletRequest request, HttpServletResponse response) {

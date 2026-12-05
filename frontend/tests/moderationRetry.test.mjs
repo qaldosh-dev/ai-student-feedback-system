@@ -61,13 +61,14 @@ test('POST sends CSRF and session with no client data; only same Review response
 });
 for (const status of ['PUBLISHED','NEEDS_CORRECTION','SUBMITTED']) test(`server ${status} updates same status card without duplicate`, async () => {
   const result = { ...data, status, retryModerationAvailable: false, retryAfterSeconds: status === 'SUBMITTED' ? 52 : 0,
-    text: status === 'NEEDS_CORRECTION' ? 'Feedback to correct' : null };
+    text: 'Full feedback text' };
   network(async () => ({ ok: true, status: 200, json: async () => result }));
   const returned = await retryReviewModeration(7); const html = statusHtml(returned);
-  assert.equal(returned.reviewId, 7); assert.equal((html.match(/aria-label="Review submission"/g) ?? []).length, 1);
+  assert.equal(returned.reviewId, 7); assert.equal((html.match(/aria-label="Review details"/g) ?? []).length, 1);
+  assert.match(html, /Full feedback text/);
   if (status === 'SUBMITTED') { assert.match(html, /Retry Moderation/); assert.match(html, /52 seconds/); }
   else assert.doesNotMatch(html, /Retry Moderation/);
-  if (status === 'NEEDS_CORRECTION') assert.match(html, /Edit Feedback/);
+  if (status === 'NEEDS_CORRECTION') assert.match(html, /Fix Feedback/);
   if (status === 'PUBLISHED') assert.match(html, /passed moderation/);
 });
 test('429 uses only server wait value, not untrusted provider message', async () => {
@@ -91,13 +92,15 @@ test('401 retains existing expired-session behavior', async () => {
   network(async () => ({ ok: false, status: 401 }));
   await assert.rejects(retryReviewModeration(7), /session has expired/);
 });
-test('My Reviews uses one status link, preserving edit and correction actions', () => {
+test('My Reviews links to details without duplicating edit or retry controls', () => {
   const reviews = ['SUBMITTED','PUBLISHED','NEEDS_CORRECTION'].map((status,index) => ({ ...data, reviewId: 7 + index, status, text: 'Feedback' }));
   const html = renderToStaticMarkup(createElement(MemoryRouter, {}, createElement(MyReviewsContent,
-    { reviews, loading: false, error: '', editing: null, onEdit() {}, onCancel() {}, onRefresh() {}, onSessionExpired() {} })));
-  assert.match(html, /href="\/student\/reviews\/7\/status"[^>]*>View Status/);
+    { reviews, loading: false, error: '', editing: null, onCancel() {}, onRefresh() {}, onSessionExpired() {} })));
+  assert.match(html, /href="\/student\/reviews\/7\/status"[^>]*>View Review/);
   assert.equal((html.match(/href="\/student\/reviews\/7\/status"/g) ?? []).length, 1);
-  assert.doesNotMatch(html, /Retry Moderation/); assert.match(html, /Edit Review/); assert.match(html, /Fix Feedback/);
+  assert.match(html, /href="\/student\/reviews\/8\/status"[^>]*>View Review/);
+  assert.match(html, /href="\/student\/reviews\/7\/status\?edit=1"[^>]*>Edit Review/);
+  assert.doesNotMatch(html, /Retry Moderation|<textarea/); assert.match(html, /Fix Feedback/);
 });
 test('pending guard, authoritative response, safe network error and timer cleanup are wired', async () => {
   const source = await readFile(new URL('../src/components/ReviewModerationRetry.tsx', import.meta.url), 'utf8');

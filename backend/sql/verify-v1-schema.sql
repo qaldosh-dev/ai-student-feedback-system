@@ -1,7 +1,8 @@
 -- Read-only V1 compatibility gate; execute with psql -X -v ON_ERROR_STOP=1 -f ...
 -- No DDL/DML, temporary objects, baseline or migration execution.
 -- Checks physical definitions, not just Hibernate mapping compatibility.
--- flyway_schema_history is excluded; application rows and secrets are never printed.
+-- Flyway history and additions from V2 onward are excluded from V1 comparisons.
+-- Later migrations validate their tables. Application rows and secrets are never printed.
 BEGIN READ ONLY;
 SET LOCAL statement_timeout = '30s';
 DO $verify$
@@ -80,7 +81,10 @@ BEGIN
         JOIN pg_class t ON t.relname=c.table_name
         JOIN pg_namespace n ON n.oid=t.relnamespace AND n.nspname=c.table_schema
         JOIN pg_attribute a ON a.attrelid=t.oid AND a.attname=c.column_name
-        WHERE c.table_schema='public' AND c.table_name <> 'flyway_schema_history'
+        WHERE c.table_schema='public' AND c.table_name NOT IN ('flyway_schema_history', 'catalog_verification_decisions', 'admin_review_decisions', 'teacher_claims', 'teacher_analysis_snapshots')
+          AND NOT (c.table_name='schedule_uploads' AND c.column_name='content_sha256')
+          AND NOT (c.table_name='reviews' AND c.column_name IN ('last_published_edit_at', 'failed_corrections',
+              'correction_awaiting_moderation', 'corrections_locked_until'))
     )
     SELECT string_agg(coalesce(e.table_name,a.table_name)||'.'||coalesce(e.column_name,a.column_name), ', ')
     INTO problems FROM expected e FULL JOIN actual a USING(table_name,column_name)
@@ -137,7 +141,7 @@ BEGIN
                c.convalidated,c.condeferrable,c.condeferred
         FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid
         JOIN pg_namespace n ON n.oid=t.relnamespace
-        WHERE n.nspname='public' AND t.relname <> 'flyway_schema_history' AND c.contype <> 'n'
+        WHERE n.nspname='public' AND t.relname NOT IN ('flyway_schema_history', 'catalog_verification_decisions', 'admin_review_decisions', 'teacher_claims', 'teacher_analysis_snapshots') AND c.contype <> 'n'
     )
     SELECT string_agg(coalesce(e.table_name,a.table_name)||'.'||coalesce(e.name,a.name), ', ')
     INTO problems FROM expected e FULL JOIN actual a USING(table_name,name)
@@ -180,7 +184,8 @@ BEGIN
         ('verified_courses', 'verified_courses_pkey', 'CREATE UNIQUE INDEX verified_courses_pkey ON public.verified_courses USING btree (id)')
     ), actual AS (
         SELECT tablename,indexname,indexdef FROM pg_indexes
-        WHERE schemaname='public' AND tablename <> 'flyway_schema_history'
+        WHERE schemaname='public' AND tablename NOT IN ('flyway_schema_history', 'catalog_verification_decisions', 'admin_review_decisions', 'teacher_claims', 'teacher_analysis_snapshots')
+          AND NOT (tablename='schedule_uploads' AND indexname='ix_schedule_upload_owner_status_hash')
     )
     SELECT string_agg(coalesce(e.indexname,a.indexname), ', ')
     INTO problems FROM expected e FULL JOIN actual a USING(tablename,indexname)
@@ -207,7 +212,7 @@ BEGIN
     ), actual AS (
         SELECT sequencename,data_type::text,start_value::text,min_value::text,max_value::text,
                increment_by::text,CASE WHEN cycle THEN 'True' ELSE 'False' END AS cycle,cache_size::text
-        FROM pg_sequences WHERE schemaname='public'
+        FROM pg_sequences WHERE schemaname='public' AND sequencename <> 'teacher_claims_id_seq'
     )
     SELECT string_agg(coalesce(e.sequencename,a.sequencename), ', ')
     INTO problems FROM expected e FULL JOIN actual a USING(sequencename)
@@ -217,7 +222,7 @@ BEGIN
     IF problems IS NOT NULL THEN RAISE EXCEPTION 'V1 sequence mismatch: %', problems; END IF;
     IF EXISTS (
         SELECT 1 FROM information_schema.columns c
-        WHERE c.table_schema='public' AND c.is_identity='YES'
+        WHERE c.table_schema='public' AND c.is_identity='YES' AND c.table_name <> 'teacher_claims'
           AND pg_get_serial_sequence('public.'||quote_ident(c.table_name), c.column_name)
               IS DISTINCT FROM 'public.'||c.table_name||'_id_seq'
     ) THEN RAISE EXCEPTION 'V1 identity sequence ownership mismatch'; END IF;

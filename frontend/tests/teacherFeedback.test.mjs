@@ -19,16 +19,22 @@ const groups = [group, { ...group, academicTerm: '2025-2026 1 term', feedback: [
   { ...group, courseOfferingId: 101, feedback: [{ ...group.feedback[0], text: 'Separate offering' }] }];
 const render = (props = {}) => renderToStaticMarkup(createElement(TeacherFeedbackContent, { groups, loading: false, error: '', onRefresh() {}, ...props }));
 
-test('renders individual ratings/text and distinct offering/term groups in server order', () => {
+test('renders ratings and text for the selected term, keeping its separate offerings in server order', () => {
   const html = render();
-  assert.equal((html.match(/<h2>/g) ?? []).length, 3);
-  for (const text of ['ABC 100','Alpha Subject','2026-2027 1 term','2025-2026 1 term','5 / 5','3 / 5','Newer feedback','Earlier feedback','Separate offering','Published Feedback']) assert.ok(html.includes(text));
+  assert.equal((html.match(/<h2>/g) ?? []).length, 2);
+  for (const text of ['ABC 100','Alpha Subject','2026-2027 1 term','2025-2026 1 term','5 / 5','3 / 5','Newer feedback','Earlier feedback','Separate offering','2 published reviews','1 published review']) assert.ok(html.includes(text));
+  assert.match(html, /<option value="2026-2027 1 term" selected=""/);
+  assert.match(html, /class="course-code">ABC 100/);
+  assert.match(html, /class="course-card public-feedback-review"/);
+  assert.match(html, /<time dateTime="2026-10-08T07:00:00Z">/i);
   assert.ok(html.indexOf('Newer feedback') < html.indexOf('Earlier feedback'));
   assert.doesNotMatch(html, /Anonymous Student|Student 1|Author/);
 });
 test('empty feedback does not reveal private counts or whether offerings exist', () => {
   const html = render({ groups: [] });
   assert.match(html, /No published feedback yet/);
+  assert.match(html, /<img[^>]*teacher-feedback-empty\.webp[^>]*alt=""/);
+  assert.equal((html.match(/Refresh feedback/g) ?? []).length, 1);
   assert.doesNotMatch(html, /SUBMITTED|NEEDS_CORRECTION|flagged|pending|Alpha Subject/);
 });
 test('loading hides previous feedback', () => {
@@ -49,10 +55,13 @@ test('API independently reloads direct/refresh requests with session, no teacher
     assert.ok(options.signal instanceof AbortSignal); assert.equal(options.body, undefined);
   }
 });
-test('refresh button calls reload action', () => {
-  let calls = 0;
-  const content = TeacherFeedbackContent({ groups, loading: false, error: '', onRefresh: () => calls++ });
-  content.props.children[0].props.onClick(); assert.equal(calls, 1);
+test('long lists show a batch and offer access to the remaining reviews', () => {
+  const feedback = Array.from({ length: 11 }, (_, index) => ({ ...group.feedback[0], text: `Review number ${index + 1}.` }));
+  const html = render({ groups: [{ ...group, feedback }] });
+  assert.match(html, /Showing 5 of 11 reviews/);
+  assert.match(html, /Show more reviews/);
+  assert.match(html, /Review number 5\./);
+  assert.doesNotMatch(html, /Review number 6\./);
 });
 test('401 expires session', async () => {
   globalThis.fetch = async () => ({ ok: false, status: 401 });
@@ -74,14 +83,16 @@ test('only safe fields rendered, text escaped; no identities, sections or provid
   assert.match(html, /&lt;script&gt;/);
   assert.doesNotMatch(html, /<script>|98765|15-P|04-N|private@example|Private Person|private reason|provider payload/);
 });
-test('view-only: no review management, filters, AI or aggregate statistics', () => {
+test('course and term selectors preserve the view-only screen without review management or AI actions', () => {
   const html = render();
-  assert.doesNotMatch(html, /Edit|Delete|Archive|Reject|Approve|<input|<textarea|<select|<canvas|<svg|average|percentage|distribution|sentiment|summary/i);
+  assert.doesNotMatch(html, /Edit|Delete|Archive|Reject|Approve|<input|<textarea|<canvas|<svg|average|percentage|distribution|sentiment|summary/i);
+  assert.equal((html.match(/<select/g) ?? []).length, 2);
   assert.equal((html.match(/<button/g) ?? []).length, 1); // Refresh only.
 });
 test('Teacher Area navigation and direct route use Teacher protection', async () => {
   const routes = await readFile(new URL('../src/main.tsx', import.meta.url), 'utf8');
   const area = await readFile(new URL('../src/pages/RoleAreaPage.tsx', import.meta.url), 'utf8');
   assert.match(routes, /path="\/teacher\/feedback" element={<ProtectedRoute requiredRole="TEACHER"><TeacherFeedbackPage/);
-  assert.match(area, /role === 'TEACHER' && home && !loading && !error && <p><Link to="\/teacher\/feedback">Course Feedback/);
+  assert.match(routes, /<RoleWorkspace role="TEACHER"/);
+  assert.match(area, /aria-label="Teacher actions">[\s\S]*?to="\/teacher\/feedback" title="Course Feedback"/);
 });

@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.hibernate.exception.ConstraintViolationException;
+import java.time.Instant;
 import java.util.Locale;
 
 @Service
@@ -78,9 +79,17 @@ public class ReviewService {
         // Lock and check ownership/status together; a second request sees the committed SUBMITTED state.
         var review = reviews.findOwnedForUpdate(reviewId, authenticatedEmail)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Review not found."));
+        requireOtherTeacher(review);
         if (review.getStatus() != ReviewStatus.NEEDS_CORRECTION)
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Only feedback needing correction can be edited.");
-        review.submitCorrection(validatedText(request.text()));
+        int rating = request.rating() == null ? review.getRating() : request.rating();
+        validateRating(rating);
+        String text = validatedText(request.text());
+        if (text.equals(trimmedFeedback(review.getText())))
+            throw invalid("Change the feedback text before submitting a correction.");
+        var availableAt = review.correctionsAvailableAt(Instant.now());
+        if (availableAt != null) throw new ReviewChangeCooldownException("Correction limit reached.", availableAt);
+        review.submitCorrection(rating, text);
         reviews.saveAndFlush(review);
         beginModeration(review);
         return ReviewSubmissionResponse.from(review);
@@ -90,12 +99,33 @@ public class ReviewService {
     public ReviewSubmissionResponse updatePublished(String authenticatedEmail, Long reviewId, UpdateReviewRequest request) {
         var review = reviews.findOwnedForUpdate(reviewId, authenticatedEmail)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Review not found."));
+        requireOtherTeacher(review);
         if (review.getStatus() != ReviewStatus.PUBLISHED)
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Only published feedback can be updated here.");
         validateRating(request.rating());
-        review.submitPublishedUpdate(request.rating(), validatedText(request.text()));
+        String text = validatedText(request.text());
+        if (request.rating() == review.getRating() && text.equals(trimmedFeedback(review.getText())))
+            throw invalid("Change the rating or feedback text before saving.");
+        var availableAt = review.publishedEditAvailableAt(Instant.now());
+        if (availableAt != null) throw new ReviewChangeCooldownException("Feedback was recently edited.", availableAt);
+        review.submitPublishedUpdate(request.rating(), text);
         reviews.saveAndFlush(review);
         beginModeration(review);
+        return ReviewSubmissionResponse.from(review);
+    }
+
+    @Transactional
+    public ReviewSubmissionResponse updateSubmitted(String authenticatedEmail, Long reviewId, UpdateReviewRequest request) {
+        var review = reviews.findOwnedForUpdate(reviewId, authenticatedEmail)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Review not found."));
+        requireOtherTeacher(review);
+        if (review.getStatus() != ReviewStatus.SUBMITTED)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "The review has already been moderated. Refresh its status.");
+        validateRating(request.rating());
+        String text = validatedText(request.text());
+        if (request.rating() == review.getRating() && text.equals(trimmedFeedback(review.getText())))
+            throw invalid("Change the rating or feedback text before saving.");
+        review.editSubmitted(request.rating(), text);
         return ReviewSubmissionResponse.from(review);
     }
 
@@ -103,11 +133,17 @@ public class ReviewService {
     public void retryModeration(String authenticatedEmail, Long reviewId) {
         var review = reviews.findOwnedForUpdate(reviewId, authenticatedEmail)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Review not found."));
+        requireOtherTeacher(review);
         if (review.getStatus() != ReviewStatus.SUBMITTED)
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Only submitted reviews can retry moderation.");
-        long remaining = review.moderationRetryAfterSeconds(java.time.Instant.now());
+        long remaining = review.moderationRetryAfterSeconds(Instant.now());
         if (remaining > 0) throw new ModerationCooldownException(remaining);
         beginModeration(review);
+    }
+
+    private void requireOtherTeacher(Review review) {
+        if (review.isSelfReview())
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You cannot review a course taught by your own linked teacher profile.");
     }
 
     private void beginModeration(Review review) {
@@ -139,8 +175,14 @@ public class ReviewService {
     }
 
     private String validatedText(String text) {
-        if (text == null || text.replaceAll("(?U)\\s", "").isEmpty()) throw invalid("Feedback is required.");
+        if (text == null) throw invalid("Feedback is required.");
+        String trimmed = trimmedFeedback(text);
+        if (trimmed.isEmpty()) throw invalid("Feedback is required.");
         if (text.length() > 2000) throw invalid("Feedback must be 2000 characters or fewer.");
+        return trimmed;
+    }
+
+    private String trimmedFeedback(String text) {
         return text.replaceAll("(?U)^\\s+|\\s+$", "");
     }
 

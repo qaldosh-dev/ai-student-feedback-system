@@ -5,7 +5,7 @@ import java.time.Instant;
 import kz.sdu.feedback.user.entity.User;
 
 @Entity
-@Table(name = "schedule_uploads")
+@Table(name = "schedule_uploads", indexes = @Index(name = "ix_schedule_upload_owner_status_hash", columnList = "user_id,status,content_sha256"))
 public class ScheduleUpload {
     public enum Status { UPLOADED, VALIDATING, VALID, INVALID }
 
@@ -36,6 +36,9 @@ public class ScheduleUpload {
     @Column(name = "storage_key", nullable = false, unique = true, length = 40)
     private String storageKey;
 
+    @Column(name = "content_sha256", length = 64, updatable = false)
+    private String contentSha256;
+
     @Column(name = "uploaded_at", nullable = false)
     private Instant uploadedAt;
 
@@ -51,9 +54,14 @@ public class ScheduleUpload {
     protected ScheduleUpload() { }
 
     public ScheduleUpload(User user, String originalFilename, String storageKey) {
+        this(user, originalFilename, storageKey, null);
+    }
+
+    public ScheduleUpload(User user, String originalFilename, String storageKey, String contentSha256) {
         this.user = user;
         this.originalFilename = originalFilename;
         this.storageKey = storageKey;
+        this.contentSha256 = contentSha256;
         this.uploadedAt = Instant.now();
     }
 

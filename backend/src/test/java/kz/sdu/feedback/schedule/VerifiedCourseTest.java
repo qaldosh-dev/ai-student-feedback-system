@@ -3,7 +3,9 @@ package kz.sdu.feedback.schedule;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import java.util.*;
 import kz.sdu.feedback.FeedbackApplication;
@@ -49,6 +51,9 @@ class VerifiedCourseTest {
     @Autowired PendingCatalogVerificationRepository pending;
     @Autowired VerifiedCourseService service;
     @Autowired ScheduleExtractionService extraction;
+    @Autowired CatalogVerificationDecisionRepository decisions;
+    @Autowired ScheduleUploadService scheduleReads;
+    @Autowired ReviewEligibilityService eligibility;
     @MockitoSpyBean SchedulePdfValidator validator;
     @MockitoSpyBean ScheduleParser parser;
     private ScheduleUpload upload;
@@ -57,13 +62,16 @@ class VerifiedCourseTest {
     private CourseOffering offering;
     private static final String EMAIL = "student@feedback.test";
     private static final String API = "/api/student/verified-courses";
+    private static final String ADMIN = "admin@feedback.test";
+    private static final String QUEUE = "/api/admin/schedule-verifications";
 
     @BeforeEach void setup() {
-        pending.deleteAll(); verified.deleteAll(); entries.deleteAll(); uploads.deleteAll();
+        decisions.deleteAll(); pending.deleteAll(); verified.deleteAll(); entries.deleteAll(); uploads.deleteAll();
         users.deleteAll(); offerings.deleteAll(); courses.deleteAll(); teachers.deleteAll();
         users.saveAndFlush(new User(EMAIL, "unused", Set.of(UserRole.STUDENT), true, null));
         users.saveAndFlush(new User("other@feedback.test", "unused", Set.of(UserRole.STUDENT), true, null));
         users.saveAndFlush(new User("both@feedback.test", "unused", Set.of(UserRole.STUDENT, UserRole.TEACHER), true, null));
+        users.saveAndFlush(new User(ADMIN, "unused", Set.of(UserRole.ADMIN), true, null));
         course = courses.saveAndFlush(new Course("ABC 789", "Experimental Design"));
         teacher = teachers.saveAndFlush(new Teacher("Morgan Rivera", null));
         offering = offerings.saveAndFlush(new CourseOffering(teacher, course, "Fall 2026", null, 100L));
@@ -311,6 +319,71 @@ class VerifiedCourseTest {
                 .when(validator).readValidated(any());
         assertNull(extraction.extract(upload.getId()));
         assertEquals(0, pending.count()); assertEquals(0, entries.count());
+    }
+
+    @Test void adminApprovalResolvesAmbiguousOfferingAndGrantsOnlyTheOwnersExactEligibility() throws Exception {
+        var alternative = offerings.saveAndFlush(new CourseOffering(teacher, course, "Fall 2026", "04-N", 101L));
+        var source = standardRow(upload);
+        service.list(EMAIL);
+        var item = assertPending(Reason.AMBIGUOUS_OFFERING);
+        mvc.perform(get(QUEUE).with(user(ADMIN).roles("ADMIN")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].id").value(item.getId()))
+                .andExpect(jsonPath("$.items[0].teacherName").value("Morgan Rivera"))
+                .andExpect(jsonPath("$.items[0].email").doesNotExist())
+                .andExpect(jsonPath("$.items[0].storageKey").doesNotExist());
+        mvc.perform(get(QUEUE + "/" + item.getId() + "/offerings").with(user(ADMIN).roles("ADMIN")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2));
+        mvc.perform(post(QUEUE + "/" + item.getId() + "/approve").with(user(ADMIN).roles("ADMIN")).with(csrf())
+                .contentType("application/json").content("{\"offeringId\":" + alternative.getId() + "}"))
+                .andExpect(status().isNoContent());
+        assertTrue(decisions.existsById(source.getId()));
+        assertEquals(0, pending.count());
+        assertEquals(alternative.getId(), service.list(EMAIL).getFirst().courseOfferingId());
+        assertEquals("VERIFIED", scheduleReads.extracted(EMAIL, upload.getId()).entries().getFirst().verificationStatus().name());
+        assertTrue(eligibility.canReview(EMAIL, alternative.getId(), source.getAcademicTerm()));
+        assertFalse(eligibility.canReview(EMAIL, offering.getId(), source.getAcademicTerm()));
+        assertFalse(eligibility.canReview("other@feedback.test", alternative.getId(), source.getAcademicTerm()));
+        mvc.perform(post(QUEUE + "/" + item.getId() + "/reject").with(user(ADMIN).roles("ADMIN")).with(csrf()))
+                .andExpect(status().isConflict());
+    }
+
+    @Test void rejectedEntryStaysRejectedEvenAfterCatalogBecomesMatchableAndIsClearedOnReExtraction() throws Exception {
+        offerings.deleteAll();
+        var source = standardRow(upload);
+        service.list(EMAIL);
+        var item = assertPending(Reason.NO_COURSE_OFFERING);
+        mvc.perform(post(QUEUE + "/" + item.getId() + "/reject").with(user(ADMIN).roles("ADMIN")).with(csrf()))
+                .andExpect(status().isNoContent());
+        var added = offerings.saveAndFlush(new CourseOffering(teacher, course, "Fall 2026", null));
+        assertTrue(service.list(EMAIL).isEmpty());
+        assertEquals(0, pending.count());
+        assertFalse(eligibility.canReview(EMAIL, added.getId(), source.getAcademicTerm()));
+        assertEquals("REJECTED", scheduleReads.extracted(EMAIL, upload.getId()).entries().getFirst().verificationStatus().name());
+        doReturn(new SchedulePdfValidator.ValidatedText(null,
+                "Schedule\n2026-2027 1 term\nDay/Hour\nABC 789 Experimental Design [04-N]\nMorgan Rivera : Room A\n"))
+                .when(validator).readValidated(any());
+        extraction.extract(upload.getId());
+        assertFalse(decisions.existsById(source.getId()));
+        assertEquals(1, service.list(EMAIL).size());
+    }
+
+    @Test void adminQueueRequiresRoleAndCsrfAndCannotApproveUnrelatedOffering() throws Exception {
+        unknownRow(upload);
+        service.list(EMAIL);
+        var item = assertPending(Reason.COURSE_AND_TEACHER_NOT_FOUND);
+        var approve = QUEUE + "/" + item.getId() + "/approve";
+        mvc.perform(get(QUEUE)).andExpect(status().isUnauthorized());
+        for (String role : List.of("STUDENT", "TEACHER")) {
+            mvc.perform(get(QUEUE).with(user("other").roles(role))).andExpect(status().isForbidden());
+            mvc.perform(post(approve).with(user("other").roles(role)).with(csrf())).andExpect(status().isForbidden());
+        }
+        mvc.perform(post(approve).with(user(ADMIN).roles("ADMIN"))).andExpect(status().isForbidden());
+        mvc.perform(get(QUEUE + "/" + item.getId() + "/offerings").with(user(ADMIN).roles("ADMIN")))
+                .andExpect(status().isOk()).andExpect(content().json("[]"));
+        mvc.perform(post(approve).with(user(ADMIN).roles("ADMIN")).with(csrf()).contentType("application/json")
+                .content("{\"offeringId\":" + offering.getId() + "}")).andExpect(status().isBadRequest());
+        assertEquals(0, decisions.count());
+        assertPending(Reason.COURSE_AND_TEACHER_NOT_FOUND);
     }
 
     private PendingCatalogVerification assertPending(Reason reason) {

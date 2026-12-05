@@ -34,16 +34,23 @@ public class TeacherAnalyticsService {
         if (courseId == null || term == null) throw invalidScope();
         var scope = scope(teacherId, courseId, term);
         var course = scope.courses().stream().filter(option -> option.courseId().equals(courseId)).findFirst().orElseThrow();
-        return new SentimentInput(course, scope.selectedAcademicTerm(),
+        // Saved catalog selections can open the dashboard, but an analysis request uses its exact term.
+        return new SentimentInput(teacherId, course, term,
                 // One extra item detects the extreme safety ceiling. Providers reject the entire
                 // analysis above that ceiling; this prefix is NEVER presented as a complete result.
-                List.copyOf(reviews.findPublishedSentimentTexts(teacherId, courseId, term,
-                        org.springframework.data.domain.PageRequest.of(0, kz.sdu.feedback.gemini.GeminiWork.MAX_REVIEWS + 1))));
+                reviews.findPublishedAnalysisReviews(teacherId, courseId, term,
+                        org.springframework.data.domain.PageRequest.of(0, kz.sdu.feedback.gemini.GeminiWork.MAX_REVIEWS + 1))
+                        .stream().map(row -> new AnalysisReview(row.getId(), row.getRating(), row.getText(), row.getPublishedAt())).toList());
     }
 
-    public record SentimentInput(CourseOption course, String term, List<String> texts) {
+    public record AnalysisReview(long id, int rating, String text, java.time.Instant publishedAt) {}
+
+    public record SentimentInput(Long teacherId, CourseOption course, String term, List<AnalysisReview> reviews) {
+        public List<String> texts() {
+            return reviews.stream().map(AnalysisReview::text).toList();
+        }
         public boolean privacyThresholdMet() {
-            return AnalyticsPrivacyPolicy.thresholdMet(texts.size());
+            return AnalyticsPrivacyPolicy.thresholdMet(reviews.size());
         }
     }
 
@@ -60,21 +67,23 @@ public class TeacherAnalyticsService {
 
     private TeacherAnalyticsResponse scope(Long teacherId, Long courseId, String term) {
         var catalog = offerings.findProfileCourses(teacherId);
-        var published = new HashMap<ScopeKey, Long>();
-        for (var row : reviews.findPublishedAnalyticsTerms(teacherId))
-            published.put(new ScopeKey(row.getCourseId(), row.getAcademicTerm()), row.getReviewCount());
+        var published = new HashMap<Long, NavigableMap<String, Long>>();
+        for (var row : reviews.findPublishedAnalyticsTerms(teacherId)) {
+            published.computeIfAbsent(row.getCourseId(), ignored -> new TreeMap<>(Comparator.reverseOrder()))
+                    .put(row.getAcademicTerm(), row.getReviewCount());
+        }
 
-        var terms = new LinkedHashMap<Long, SortedSet<String>>();
+        var catalogTerms = new LinkedHashMap<Long, SortedSet<String>>();
         var identities = new LinkedHashMap<Long, CourseOfferingRepository.ProfileCourseTerm>();
         for (var row : catalog) {
             identities.putIfAbsent(row.getCourseId(), row);
-            terms.computeIfAbsent(row.getCourseId(), ignored -> new TreeSet<>(Comparator.reverseOrder())).add(row.getAcademicTerm());
+            catalogTerms.computeIfAbsent(row.getCourseId(), ignored -> new TreeSet<>(Comparator.reverseOrder())).add(row.getAcademicTerm());
         }
-        for (var key : published.keySet()) {
-            if (terms.containsKey(key.courseId())) terms.get(key.courseId()).add(key.term());
-        }
-        var courses = identities.values().stream().map(row -> new CourseOption(row.getCourseId(), row.getCourseCode(),
-                row.getCourseName(), List.copyOf(terms.get(row.getCourseId())))).toList();
+        var courses = identities.values().stream().map(row -> {
+            var feedbackTerms = published.get(row.getCourseId());
+            var selectable = feedbackTerms == null ? catalogTerms.get(row.getCourseId()) : feedbackTerms.navigableKeySet();
+            return new CourseOption(row.getCourseId(), row.getCourseCode(), row.getCourseName(), List.copyOf(selectable));
+        }).toList();
         if (courses.isEmpty()) {
             if (courseId != null || term != null) throw invalidScope();
             return new TeacherAnalyticsResponse(List.of(), null, null, false, false);
@@ -82,9 +91,13 @@ public class TeacherAnalyticsService {
         if (courseId == null && term != null) throw invalidScope();
         var selected = courseId == null ? courses.getFirst() : courses.stream()
                 .filter(course -> course.courseId().equals(courseId)).findFirst().orElseThrow(TeacherAnalyticsService::invalidScope);
-        String selectedTerm = term == null ? selected.academicTerms().getFirst() : term;
-        if (!selected.academicTerms().contains(selectedTerm)) throw invalidScope();
-        long count = published.getOrDefault(new ScopeKey(selected.courseId(), selectedTerm), 0L);
+        boolean explicitlySelectable = term != null && selected.academicTerms().contains(term);
+        if (term != null && !explicitlySelectable && !catalogTerms.get(selected.courseId()).contains(term)) throw invalidScope();
+        Map<String, Long> feedback = published.containsKey(selected.courseId()) ? published.get(selected.courseId()) : Map.of();
+        String selectedTerm = explicitlySelectable ? term : selected.academicTerms().stream()
+                .filter(option -> AnalyticsPrivacyPolicy.thresholdMet(feedback.getOrDefault(option, 0L)))
+                .findFirst().orElseGet(() -> selected.academicTerms().getFirst());
+        long count = feedback.getOrDefault(selectedTerm, 0L);
         return new TeacherAnalyticsResponse(courses, selected.courseId(), selectedTerm,
                 count > 0, AnalyticsPrivacyPolicy.thresholdMet(count));
     }
@@ -92,5 +105,4 @@ public class TeacherAnalyticsService {
     private static ResponseStatusException invalidScope() {
         return new ResponseStatusException(HttpStatus.NOT_FOUND, "Analytics selection not found.");
     }
-    private record ScopeKey(Long courseId, String term) { }
 }

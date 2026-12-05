@@ -3,7 +3,9 @@ package kz.sdu.feedback.review;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import java.util.*;
+import java.util.function.Supplier;
 import kz.sdu.feedback.review.dto.TeacherAnalyticsResponse.CourseOption;
+import kz.sdu.feedback.review.dto.TeacherSentimentResponse;
 import kz.sdu.feedback.review.service.*;
 import kz.sdu.feedback.review.sentiment.SentimentProvider;
 import kz.sdu.feedback.review.sentiment.SentimentProvider.Sentiment;
@@ -19,14 +21,18 @@ class SentimentAggregationTest {
     void countsDominanceAndLargestRemainder(int positive, int neutral, int negative, String overall, int pp, int np, int negp) {
         var analytics = mock(TeacherAnalyticsService.class);
         var provider = mock(SentimentProvider.class);
+        var snapshots = mock(TeacherAnalysisSnapshots.class);
+        when(snapshots.getOrGenerate(any(), eq(TeacherSentimentResponse.class), any()))
+                .thenAnswer(call -> call.<Supplier<TeacherSentimentResponse>>getArgument(2).get());
         int total = positive + neutral + negative;
         var labels = new ArrayList<Sentiment>();
         labels.addAll(Collections.nCopies(positive, Sentiment.POSITIVE)); labels.addAll(Collections.nCopies(neutral, Sentiment.NEUTRAL));
         labels.addAll(Collections.nCopies(negative, Sentiment.NEGATIVE));
         when(analytics.sentimentInput("owner", 1L, "term")).thenReturn(new TeacherAnalyticsService.SentimentInput(
-                new CourseOption(1L, "ABC", "Subject", List.of("term")), "term", Collections.nCopies(total, "Anonymous text")));
+                1L, new CourseOption(1L, "ABC", "Subject", List.of("term")), "term", Collections.nCopies(total,
+                        new TeacherAnalyticsService.AnalysisReview(1L, 4, "Anonymous text", java.time.Instant.EPOCH))));
         when(provider.classify(anyList())).thenReturn(labels);
-        var result = new SentimentAnalysisService(analytics, provider).analyze("owner", 1L, "term");
+        var result = new SentimentAnalysisService(analytics, provider, snapshots).analyze("owner", 1L, "term");
         assertTrue(result.analysisAvailable()); assertEquals(total, result.analyzedReviewCount());
         assertEquals(positive, result.positiveCount()); assertEquals(neutral, result.neutralCount()); assertEquals(negative, result.negativeCount());
         assertEquals(overall, result.overallSentiment().name()); assertEquals(pp, result.positivePercentage());

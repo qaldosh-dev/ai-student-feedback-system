@@ -15,36 +15,42 @@ public class SentimentAnalysisService {
     private static final Logger log = LoggerFactory.getLogger(SentimentAnalysisService.class);
     private final TeacherAnalyticsService analytics;
     private final SentimentProvider provider;
+    private final TeacherAnalysisSnapshots snapshots;
 
-    public SentimentAnalysisService(TeacherAnalyticsService analytics, SentimentProvider provider) {
+    public SentimentAnalysisService(TeacherAnalyticsService analytics, SentimentProvider provider, TeacherAnalysisSnapshots snapshots) {
         this.analytics = analytics;
         this.provider = provider;
+        this.snapshots = snapshots;
     }
 
     public TeacherSentimentResponse analyze(String email, Long courseId, String term) {
         var input = analytics.sentimentInput(email, courseId, term);
-        var course = input.course();
         if (!input.privacyThresholdMet()) return unavailable(input, Status.PRIVACY_PROTECTED);
         try {
-            List<Sentiment> labels = provider.classify(input.texts());
-            if (labels == null || labels.size() != input.texts().size() || labels.stream().anyMatch(java.util.Objects::isNull))
-                throw new IllegalArgumentException();
-            int[] counts = new int[3];
-            for (var label : labels) counts[label.ordinal()]++;
-            int total = labels.size();
-            int[] percentages = percentages(counts, total);
-            OverallSentiment overall = counts[0] > counts[1] && counts[0] > counts[2] ? OverallSentiment.MOSTLY_POSITIVE
-                    : counts[1] > counts[0] && counts[1] > counts[2] ? OverallSentiment.MOSTLY_NEUTRAL
-                    : counts[2] > counts[0] && counts[2] > counts[1] ? OverallSentiment.MOSTLY_NEGATIVE
-                    : OverallSentiment.MIXED;
-            return new TeacherSentimentResponse(course.courseId(), course.courseCode(), course.courseName(), input.term(),
-                    Status.AVAILABLE, true, total, overall, counts[0], counts[1], counts[2],
-                    percentages[0], percentages[1], percentages[2], true);
+            return snapshots.getOrGenerate(input, TeacherSentimentResponse.class, () -> generate(input));
         } catch (RuntimeException failure) {
             // Never log exception messages: they may contain feedback, credentials or provider bodies.
-            log.warn("Sentiment analysis unavailable: itemCount={}; see provider diagnostic if available.", input.texts().size());
+            log.warn("Sentiment analysis unavailable: itemCount={}; see provider diagnostic if available.", input.reviews().size());
             return unavailable(input, Status.UNAVAILABLE);
         }
+    }
+
+    private TeacherSentimentResponse generate(TeacherAnalyticsService.SentimentInput input) {
+        var course = input.course();
+        List<Sentiment> labels = provider.classify(input.texts());
+        if (labels == null || labels.size() != input.reviews().size() || labels.stream().anyMatch(java.util.Objects::isNull))
+            throw new IllegalArgumentException();
+        int[] counts = new int[3];
+        for (var label : labels) counts[label.ordinal()]++;
+        int total = labels.size();
+        int[] percentages = percentages(counts, total);
+        OverallSentiment overall = counts[0] > counts[1] && counts[0] > counts[2] ? OverallSentiment.MOSTLY_POSITIVE
+                : counts[1] > counts[0] && counts[1] > counts[2] ? OverallSentiment.MOSTLY_NEUTRAL
+                : counts[2] > counts[0] && counts[2] > counts[1] ? OverallSentiment.MOSTLY_NEGATIVE
+                : OverallSentiment.MIXED;
+        return new TeacherSentimentResponse(course.courseId(), course.courseCode(), course.courseName(), input.term(),
+                Status.AVAILABLE, true, total, overall, counts[0], counts[1], counts[2],
+                percentages[0], percentages[1], percentages[2], true);
     }
 
     private TeacherSentimentResponse unavailable(TeacherAnalyticsService.SentimentInput input, Status status) {

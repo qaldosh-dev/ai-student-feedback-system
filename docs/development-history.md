@@ -13,7 +13,7 @@
 Проект уже находится в обычной папке Windows:
 
 ```text
-C:\Users\User\Documents\ChatGPT\Project management main
+<project-root>
 ```
 
 Открывайте именно эту папку: она содержит **backend и frontend**. Переносить,
@@ -58,7 +58,7 @@ Project management main/
 ## 1. Открыть проект и выбрать Java
 
 1. IntelliJ IDEA → **File → Open** (на стартовом экране — **Open**).
-2. Выберите `C:\Users\User\Documents\ChatGPT\Project management main`.
+2. Выберите `<project-root>`.
 3. Дождитесь индексации. Если Maven не подхватился: правой кнопкой на
    `backend/pom.xml` → **Add as Maven Project**. Альтернатива:
    **View → Tool Windows → Maven → Link Maven Projects (+)** → этот же pom.xml.
@@ -108,7 +108,7 @@ Root pom.xml не нужен: Maven-проект находится в backend. 
    - **JRE/JDK:** 21.
    - **Main class:** `kz.sdu.feedback.FeedbackApplication`.
    - **Use classpath of module:** Maven-модуль backend, обычно `student-feedback`.
-   - **Working directory:** `C:\Users\User\Documents\ChatGPT\Project management main\backend`.
+   - **Working directory:** `<project-root>\backend`.
 4. Найдите **Environment variables**. Если поле скрыто:
    **Modify options → Environment variables**. Кнопкой справа откройте редактор
    и добавьте три отдельные строки:
@@ -163,7 +163,7 @@ npm run dev
 Если Terminal открыт в другой папке, сначала выполните:
 
 ```powershell
-cd 'C:\Users\User\Documents\ChatGPT\Project management main'
+cd '<project-root>'
 ```
 
 Откройте **http://localhost:5173/**. Существующий Vite proxy передаёт `/api`
@@ -274,7 +274,7 @@ KZ/RU пока считаются наблюдаемыми суффиксами,
 для его `main`, JDK 21, модуль backend. В **Program arguments** укажите:
 
 ```text
-"C:\Users\User\Documents\ChatGPT\Project management main\work\moodle-cache\fall-2026" "C:\Users\User\Documents\ChatGPT\Project management main\work\moodle-analysis"
+"<project-root>\work\moodle-cache\fall-2026" "<project-root>\work\moodle-analysis"
 ```
 
 Эта команда читает только локальные файлы, не использует HTTP или PostgreSQL и
@@ -314,7 +314,7 @@ section позволяет хранить несколько разных Moodle
 в IntelliJ (Application, JDK 21, модуль backend). Program arguments:
 
 ```text
-"C:\Users\User\Documents\ChatGPT\Project management main\work\moodle-cache\fall-2026" "C:\Users\User\Documents\ChatGPT\Project management main\work\moodle-analysis\fall-2026-phase3-dry-run.md"
+"<project-root>\work\moodle-cache\fall-2026" "<project-root>\work\moodle-analysis\fall-2026-phase3-dry-run.md"
 ```
 
 Spring Boot, пароль и PostgreSQL этой команде не нужны. Она читает 88 сохранённых
@@ -437,7 +437,7 @@ main class `kz.sdu.feedback.moodle.MoodleImportCommand`, JDK 21, модуль ba
 Сначала Program arguments для проверки без записи:
 
 ```text
-preflight "C:\Users\User\Documents\ChatGPT\Project management main\work\moodle-cache\fall-2026" "C:\Users\User\Documents\ChatGPT\Project management main\work\moodle-analysis"
+preflight "<project-root>\work\moodle-cache\fall-2026" "<project-root>\work\moodle-analysis"
 ```
 
 Для явно разрешённого импорта замените только `preflight` на `import`.
@@ -867,7 +867,7 @@ storage_key (UNIQUE), uploaded_at и status. Hibernate создаёт её пр�
 
 Файлы хранятся отдельно от кода и статических ресурсов. Значение по умолчанию:
 `${user.home}/.student-feedback/schedule-uploads` — на этом Windows-компьютере
-`C:\Users\User\.student-feedback\schedule-uploads`. Оно не зависит от того,
+`<user-home>\.student-feedback\schedule-uploads`. Оно не зависит от того,
 запускается backend из корня проекта или из папки backend.
 Необязательная переменная `SCHEDULE_UPLOAD_DIR` задаёт другую **приватную** папку;
 не размещайте её в frontend/public, src/main/resources или публичной web-папке.

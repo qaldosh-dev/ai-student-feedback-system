@@ -22,15 +22,25 @@ This is an independently developed student MVP, not an official SDU service.
 - Register with an SDU email address, verify the mailbox, and select the Student role.
 - Upload a **Detailed/Full SDU Schedule PDF** and view extracted course, teacher, group, and term information.
 - Match schedule entries conservatively against the catalog; unresolved entries remain pending.
-- Review eligible course offerings, track moderation status, correct flagged feedback, and edit published reviews.
-- View personal feedback history and retry incomplete moderation when the cooldown permits.
+- Find outstanding review targets in Write a Review. View submitted feedback in My Reviews, edit it while it awaits moderation, or correct flagged feedback.
+- Edit published feedback and retry incomplete moderation when the cooldown permits.
 
 ### Teacher experience
 
-- Link an account to a teacher profile through the current MVP claim flow.
+- Request a teacher profile and access Teacher Area after administrator approval.
 - Filter feedback by the linked teacher's courses and academic terms.
 - View rating statistics, AI sentiment, common topics/concerns, and a concise AI summary.
 - Receive aggregate analytics only when the selected scope meets the privacy threshold.
+
+### Admin catalog
+
+Open **Admin Area → Manage Teacher and Course Catalog** with an ADMIN account. Choose the live public SDU Moodle Fall 2026 catalog or a saved snapshot, then select **Check for updates**. Reading the live catalog can take several minutes. The preview lists additions, display name corrections, skipped records, and blocking conflicts. **Apply changes** commits the reviewed plan in one transaction. A changed plan requires a fresh preview. Existing offerings and their feedback keep their IDs.
+
+The offline option reads the complete crawl under `work/moodle-cache/fall-2026/` and shows its capture time. For another working directory or deployment, set the Spring property `app.moodle.cache-directory` to the absolute snapshot directory. Each preview belongs to the signed-in admin session and is valid for 15 minutes.
+
+**Admin Area → Review Pending Schedule Entries** lists unmatched PDF entries once the student opens **Verified Courses**. Review the extracted course, teacher, group, and term, then approve a matching catalog offering or reject the entry. The student's schedule details show the decision. Managed databases need migration V2 for this feature.
+
+**Admin Area → Moderation Queue** shows flagged feedback and submissions awaiting review. **All Reviews** supports filters by status, course, and teacher. Administrator decisions are recorded and shown to the author.
 
 ### Interface
 
@@ -39,7 +49,7 @@ Light/dark themes, persistent theme selection, mobile layouts, clear status badg
 ## How verification and feedback work
 
 1. **Verify an SDU mailbox.** Public registration accepts only `@stu.sdu.edu.kz` and `@sdu.edu.kz`. The email domain does not automatically assign a product role.
-2. **Set up the account.** Users can select Student and/or claim a Teacher profile. Admin access is not publicly selectable.
+2. **Set up the account.** Users can select Student and request a teacher profile. Teacher access requires administrator approval. Admin access is assigned privately.
 3. **Upload a detailed schedule.** The backend validates the PDF and extracts course code/name, teacher name, group/section, and academic term.
 4. **Check catalog relationships.** Confident matches become verified records. Missing, contradictory, or ambiguous data does not automatically create catalog entries or grant review eligibility.
 5. **Submit feedback.** The server checks ownership and eligibility. One review is allowed per student, course offering, and exact academic term. Reviewing your own linked teacher profile is forbidden.
@@ -56,7 +66,9 @@ Group values such as `15-P` and `04-N` are preserved as complete identifiers; th
 - Only published feedback contributes to analytics. Separate sentiment, topics, and summary operations can fail independently.
 - Gemini receives feedback text for moderation/analysis, without added account identifiers. Text entered by users may itself contain personal information; AI processing is an external service.
 
-**MVP limitations:** schedule matching is not an authoritative enrollment check against SDU Portal, and teacher claims do not yet include independent institutional identity approval. AI outputs are interpretations, not verified facts.
+**Teacher account verification.** In Admin Area, open **Verify Teacher Accounts**. Check the official address for the requested teacher profile in the SDU directory or with the department. Enter that address to approve only if it matches the applicant's confirmed email. The applicant signs out and signs in again after approval. Existing teacher links are retained during the upgrade and should be reviewed before giving real users access.
+
+**MVP limitations.** Schedule matching uses the application catalog. Teacher account verification relies on an administrator checking an independent SDU source. AI outputs interpret the submitted feedback.
 
 ## Technology
 
@@ -108,6 +120,8 @@ Commands below use **Windows PowerShell**. On macOS/Linux, use `mvn` and `npm` i
 git clone https://github.com/qaldosh-dev/ai-student-feedback-system.git
 cd ai-student-feedback-system
 ```
+
+The repository is private. Sign in with a GitHub account that has repository access before cloning.
 
 ### 2. Configure your environment
 
@@ -196,7 +210,7 @@ This runs the backend test suite and creates the application JAR. Normal tests u
 Frontend, from `frontend`:
 
 ```powershell
-node --test tests/*.test.mjs
+node --test --test-concurrency=1 tests/*.test.mjs
 npm.cmd run build
 ```
 

@@ -126,6 +126,7 @@ class TopicsAnalysisTest {
 
     @Test void retryHasNoCachedOrFabricatedResultOnFailure() throws Exception {
         assertEquals("AVAILABLE", json.readTree(request(own.getId(), TERM)).get("status").asText());
+        save(offering, TERM, "New published feedback", ReviewStatus.PUBLISHED);
         when(topics.analyze(anyList())).thenThrow(new IllegalStateException("SECRET_KEY Private feedback"));
         assertUnavailable(request(own.getId(), TERM));
         reset(topics);

@@ -26,9 +26,37 @@ test('profile renders teacher and course data with distinct terms', () => {
   for (const text of ['Alex Person', 'Courses taught', 'ABC 100', 'Alpha Subject', 'Fall 2026', 'Spring 2025']) assert.ok(html.includes(text));
   assert.equal((html.match(/<li /g) ?? []).length, 2);
 });
+test('profile shows initials and an optional catalog department', () => {
+  const html = render({ profile: { ...profile, department: 'Information Systems' } });
+  assert.match(html, /class="avatar" aria-hidden="true">AP<\/span>/);
+  assert.match(html, /<h2>Alex Person<\/h2><p>Information Systems<\/p>/);
+  assert.doesNotMatch(render(), /Senior Lecturer|Information Systems/);
+});
 test('empty offerings keep the teacher and show a clear empty state', () => {
   const html = render({ profile: { ...profile, courseOfferings: [] } });
   assert.match(html, /Alex Person/); assert.match(html, /No courses listed for this teacher yet/);
+});
+test('long profiles show four courses at first and restore the expanded count on return', () => {
+  const manyCourses = { ...profile, courseOfferings: Array.from({ length: 9 }, (_, i) => ({
+    ...course, courseId: 20 + i, courseCode: `XYZ ${200 + i}`,
+  })) };
+  const initial = render({ profile: manyCourses });
+  assert.equal((initial.match(/profile-course-card/g) ?? []).length, 4);
+  assert.match(initial, /Showing 4 of 9 courses/);
+  assert.match(initial, /Show more courses/);
+  const restored = render({ profile: manyCourses, initialVisible: 8 });
+  assert.equal((restored.match(/profile-course-card/g) ?? []).length, 8);
+  assert.match(restored, /Showing 8 of 9 courses/);
+});
+test('course cards distinguish zero, one, and several published reviews', () => {
+  const html = render({ profile: { ...profile, courseOfferings: [
+    { ...course, publishedReviewCount: 0 },
+    { ...course, courseId: 11, publishedReviewCount: 1 },
+    { ...course, courseId: 12, publishedReviewCount: 15 },
+  ] } });
+  assert.match(html, /No published reviews/);
+  assert.match(html, />1 published review</);
+  assert.match(html, />15 published reviews</);
 });
 test('not-found state is safe', () => { assert.match(render({ profile: null }), /Teacher not found/); });
 test('loading and error hide previous profile; retry calls the reload action', () => {
@@ -84,14 +112,16 @@ test('Browse Teachers links each teacher to their public profile', () => {
   assert.match(html, /href="\/teachers\/7"[^>]*>View Profile/); assert.match(html, /Alex Person/);
 });
 test('My Profile uses authenticated linkedTeacher identity and omits the link when missing', () => {
-  assert.match(routed(createElement(MyProfileLink, { linkedTeacher: { id: 7, name: 'Alex Person' } })), /href="\/teachers\/7"[^>]*>My Profile/);
+  const html = routed(createElement(MyProfileLink, { linkedTeacher: { id: 7, name: 'Alex Person' } }));
+  assert.match(html, /href="\/teachers\/7"[^>]*>[\s\S]*?<h2>My Profile<\/h2>/);
   assert.equal(routed(createElement(MyProfileLink, { linkedTeacher: null })), '');
 });
 test('production routing is public; My Profile is beside unchanged protected Course Feedback', async () => {
   const routes = await readFile(new URL('../src/main.tsx', import.meta.url), 'utf8');
   const area = await readFile(new URL('../src/pages/RoleAreaPage.tsx', import.meta.url), 'utf8');
   assert.match(routes, /path="\/teachers\/:teacherId" element={<TeacherProfilePage \/>}/);
-  assert.match(area, /role === 'TEACHER' && home && !loading && !error && <MyProfileLink linkedTeacher={home.linkedTeacher}/);
-  assert.match(area, /No teacher profile is linked to this account/);
-  assert.match(area, /to="\/teacher\/feedback">Course Feedback/);
+  assert.match(area, /role === 'TEACHER' \? <TeacherHome linkedTeacher={home.linkedTeacher}/);
+  assert.match(area, /aria-label="Teacher actions"[\s\S]*?<MyProfileLink linkedTeacher={linkedTeacher}/);
+  assert.match(area, /Your account needs a linked teacher profile/);
+  assert.match(area, /to="\/teacher\/feedback" title="Course Feedback"/);
 });

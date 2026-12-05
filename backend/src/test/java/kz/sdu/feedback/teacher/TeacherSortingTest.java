@@ -102,7 +102,7 @@ class TeacherSortingTest {
     List<Long> ids(String body) {
         var result = new ArrayList<Long>();
         for (var row : json.readTree(body)) {
-            assertEquals(Set.of("id", "name", "department"), row.propertyNames());
+            assertEquals(Set.of("id", "name", "department", "averageRating", "publishedReviewCount"), row.propertyNames());
             result.add(row.get("id").longValue());
         }
         return result;
@@ -122,10 +122,19 @@ class TeacherSortingTest {
         order("NAME_DESC", zeta, twin1, twin2, gamma, empty, beta, privateOnly);
     }
     @Test void highestRatingIncludesAllOfferingsAndTermsWithoutMixingTeachers() throws Exception {
-        order("RATING_DESC", zeta, beta, twin1, twin2, gamma, privateOnly, empty);
+        order("RATING_DESC", beta, gamma, zeta, twin1, twin2, privateOnly, empty);
     }
     @Test void lowestRatingKeepsUnratedAndPrivateOnlyLastNotZeroRated() throws Exception {
         order("RATING_ASC", gamma, beta, twin1, twin2, zeta, privateOnly, empty);
+    }
+    @Test void lowestRatingPrioritizesThreeReviewsOverAOneStarOutlierAndBreaksTiesByCount() throws Exception {
+        var offering = offering(teacher("One Reviewer"), betaFirst.getCourse(), "04-N");
+        publish(offering, "Fall 2026", 1);
+        var betaTie = teacher("Aardvark Rated");
+        var tieOffering = offering(betaTie, betaFirst.getCourse(), "03-N");
+        for (int i = 0; i < 4; i++) publish(tieOffering, "Fall 2026", 4);
+        order("RATING_ASC", gamma, betaTie, beta, offering.getTeacher(), twin1, twin2, zeta, privateOnly, empty);
+        order("RATING_DESC", betaTie, beta, gamma, zeta, twin1, twin2, offering.getTeacher(), privateOnly, empty);
     }
     @Test void mostReviewedCountsPublishedReviewsNotOfferings() throws Exception {
         order("REVIEW_COUNT_DESC", gamma, beta, twin1, twin2, zeta, privateOnly, empty);
@@ -154,9 +163,19 @@ class TeacherSortingTest {
         assertEquals(List.of(), ids(read(sort.name(), "%", "")));
         assertEquals(read(sort.name(), "", ""), read(sort.name(), "  ", "  "));
     }
+
+    @ParameterizedTest @EnumSource(TeacherSort.class)
+    void cardsExposeOnlyPublishedOverallStatsEvenWhenFilteredByCourse(TeacherSort sort) throws Exception {
+        var rated = json.readTree(read(sort.name(), "Beta", "XYZ")).get(0);
+        assertEquals(4.0, rated.get("averageRating").doubleValue());
+        assertEquals(3, rated.get("publishedReviewCount").longValue());
+        var unrated = json.readTree(read(sort.name(), "Aardvark", "ABC")).get(0);
+        assertTrue(unrated.get("averageRating").isNull());
+        assertEquals(0, unrated.get("publishedReviewCount").longValue());
+    }
     @Test void courseFilterLimitsTeachersButNotTheirRatingScope() throws Exception {
-        // Beta's ABC-only average is 5; its all-course average is 4. Zeta must stay first.
-        assertEquals(List.of(zeta.getId(), beta.getId(), twin1.getId(), twin2.getId(), gamma.getId(), privateOnly.getId()),
+        // Without Beta's other course, its two ABC reviews would put it in the smaller group.
+        assertEquals(List.of(beta.getId(), gamma.getId(), zeta.getId(), twin1.getId(), twin2.getId(), privateOnly.getId()),
                 ids(read("RATING_DESC", "", "ABC")));
         assertEquals(List.of(gamma.getId(), beta.getId(), twin1.getId(), twin2.getId(), zeta.getId(), privateOnly.getId()),
                 ids(read("REVIEW_COUNT_DESC", "", "ABC")));
@@ -179,6 +198,6 @@ class TeacherSortingTest {
     @Test void publicationChangesAreReflectedWithoutCachedStats() throws Exception {
         var review = reviews.findAll().stream().filter(r -> r.getCourseOffering().getId().equals(zetaOffering.getId())).findFirst().orElseThrow();
         review.submitPublishedUpdate(1, "Pending update"); reviews.saveAndFlush(review);
-        order("RATING_DESC", beta, twin1, twin2, gamma, privateOnly, empty, zeta);
+        order("RATING_DESC", beta, gamma, twin1, twin2, privateOnly, empty, zeta);
     }
 }

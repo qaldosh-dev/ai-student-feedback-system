@@ -35,12 +35,12 @@ export function SummaryContent({ data, loading, onRetry }: {
   data: TeacherSummary | null; loading: boolean; onRetry: () => void;
 }) {
   if (!loading && data?.privacyThresholdMet === false) return <AnalyticsPrivacyNotice />;
-  return <section aria-labelledby="summary-heading">
+  return <section className="teacher-analytics-section" aria-labelledby="summary-heading">
     <h2 id="summary-heading">AI Summary</h2>
-    {loading ? <LoadingState label="Generating AI summary..." />
+    {loading ? <LoadingState label="Generating AI summary..." cards={1} />
       : data?.status === 'AVAILABLE' && data.analysisAvailable && data.enoughFeedback && data.summary
-        ? <div className="state-message"><StatusBadge status={data.status} /><p>{data.summary}</p></div>
-      : <div className="state-message" role="status">
+        ? <div className="analytics-summary-text"><p>{data.summary}</p></div>
+      : <div className="analytics-section-status" role="status">
         {data?.status === 'UNAVAILABLE' && <StatusBadge status={data.status} />}
         <p>AI summary is temporarily unavailable.</p>
         <button type="button" onClick={onRetry}>Retry</button>

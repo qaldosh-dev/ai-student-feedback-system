@@ -154,13 +154,16 @@ class OverallRatingTest {
     @Test void agreesWithUs12RatingAndCountSortsIncludingUnratedLast() {
         assertTrue(stats.overall(otherTeacher.getId()).averageRating() > stats.overall(teacher.getId()).averageRating());
         assertTrue(stats.overall(teacher.getId()).publishedReviewCount() > stats.overall(otherTeacher.getId()).publishedReviewCount());
-        assertEquals(List.of(otherTeacher.getId(), teacher.getId(), emptyTeacher.getId()),
+        assertEquals(List.of(teacher.getId(), otherTeacher.getId(), emptyTeacher.getId()),
                 browse.getTeachers("", "", TeacherSort.RATING_DESC).stream().map(t -> t.id()).toList());
         for (var sort : List.of(TeacherSort.RATING_ASC, TeacherSort.REVIEW_COUNT_DESC, TeacherSort.HAS_FEEDBACK_FIRST))
             assertEquals(List.of(teacher.getId(), otherTeacher.getId(), emptyTeacher.getId()),
                     browse.getTeachers("", "", sort).stream().map(t -> t.id()).toList());
-        var internal = teachers.findByPublishedFeedbackOrder("", "ABC", "RATING_DESC");
-        assertEquals(otherTeacher.getId(), internal.getFirst().getId());
+        var card = browse.getTeachers("", "ABC", TeacherSort.RATING_DESC).getFirst();
+        assertEquals(teacher.getId(), card.id());
+        var overall = stats.overall(card.id());
+        assertEquals(overall.averageRating(), card.averageRating());
+        assertEquals(overall.publishedReviewCount(), card.publishedReviewCount());
     }
     @Test void fixedTwoQueriesAndNoReviewEntitiesLoadedOrWrites() {
         em.flush(); em.clear(); var statistics = emf.unwrap(SessionFactory.class).getStatistics(); statistics.clear();

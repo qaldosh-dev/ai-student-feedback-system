@@ -4,6 +4,9 @@ import java.util.Map;
 import kz.sdu.feedback.review.dto.*;
 import kz.sdu.feedback.review.service.ReviewService;
 import kz.sdu.feedback.review.service.ModerationCooldownException;
+import kz.sdu.feedback.review.service.ReviewChangeCooldownException;
+import java.time.Duration;
+import java.time.Instant;
 import tools.jackson.databind.JsonNode;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.ResponseEntity;
@@ -44,6 +47,13 @@ public class ReviewController {
         return ResponseEntity.status(429).header("Retry-After", Long.toString(error.retryAfterSeconds()))
                 .body(Map.of("message", error.getMessage(), "retryAfterSeconds", error.retryAfterSeconds()));
     }
+    @ExceptionHandler(ReviewChangeCooldownException.class)
+    public ResponseEntity<Map<String, Object>> changeCooldown(ReviewChangeCooldownException error) {
+        var wait = Duration.between(Instant.now(), error.availableAt());
+        long seconds = Math.max(1, wait.getSeconds() + (wait.getNano() > 0 ? 1 : 0));
+        return ResponseEntity.status(429).header("Retry-After", Long.toString(seconds))
+                .body(Map.of("message", error.getMessage(), "availableAt", error.availableAt().toString()));
+    }
     @PutMapping("/{reviewId}/correction")
     public ReviewSubmissionResponse correct(@PathVariable Long reviewId, @RequestBody JsonNode input, Authentication authentication) {
         return service.correct(authentication.getName(), reviewId, CorrectReviewRequest.fromJson(input));
@@ -51,6 +61,10 @@ public class ReviewController {
     @PutMapping("/{reviewId}")
     public ReviewSubmissionResponse updatePublished(@PathVariable Long reviewId, @RequestBody JsonNode input, Authentication authentication) {
         return service.updatePublished(authentication.getName(), reviewId, UpdateReviewRequest.fromJson(input));
+    }
+    @PutMapping("/{reviewId}/submitted")
+    public ReviewSubmissionResponse updateSubmitted(@PathVariable Long reviewId, @RequestBody JsonNode input, Authentication authentication) {
+        return service.updateSubmitted(authentication.getName(), reviewId, UpdateReviewRequest.fromJson(input));
     }
     @ExceptionHandler(ResponseStatusException.class)
     public ResponseEntity<Map<String, String>> rejected(ResponseStatusException error) {

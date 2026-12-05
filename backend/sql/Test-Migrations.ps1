@@ -62,6 +62,13 @@ try {
     if (($empty -split "`n") | Where-Object { ($_ -split '\|')[1] -ne '0' }) { throw 'V1 inserted application rows.' }
     if ((Sql $fresh 'SELECT count(*) FROM public.flyway_schema_history WHERE version=''1'' AND success') -ne '1') { throw 'V1 was not recorded.' }
     $history = Sql $fresh 'SELECT count(*) FROM public.flyway_schema_history'
+    if ((Sql $fresh 'SELECT count(*) FROM public.flyway_schema_history WHERE version=''2'' AND success') -ne '1') { throw 'V2 was not recorded.' }
+    if ((Sql $fresh 'SELECT count(*) FROM public.flyway_schema_history WHERE version=''3'' AND success') -ne '1') { throw 'V3 was not recorded.' }
+    if ((Sql $fresh 'SELECT count(*) FROM public.flyway_schema_history WHERE version=''4'' AND success') -ne '1') { throw 'V4 was not recorded.' }
+    if ((Sql $fresh 'SELECT count(*) FROM public.flyway_schema_history WHERE version=''5'' AND success') -ne '1') { throw 'V5 was not recorded.' }
+    if ((Sql $fresh 'SELECT count(*) FROM public.flyway_schema_history WHERE version=''6'' AND success') -ne '1') { throw 'V6 was not recorded.' }
+    if ((Sql $fresh 'SELECT count(*) FROM public.flyway_schema_history WHERE version=''7'' AND success') -ne '1') { throw 'V7 was not recorded.' }
+    if ((Sql $fresh 'SELECT count(*) FROM public.flyway_schema_history WHERE version=''8'' AND success') -ne '1') { throw 'V8 was not recorded.' }
     Flyway $fresh migrate 'fresh-second-migrate'
     if ((Fingerprint $fresh) -ne $empty -or (Sql $fresh 'SELECT count(*) FROM public.flyway_schema_history') -ne $history) { throw 'Second migrate changed state.' }
 
@@ -78,7 +85,15 @@ try {
     Flyway $adopt migrate 'adopt-migrate'
     Flyway $adopt validate 'adopt-history-validate'
     Verify $adopt
-    if ((Fingerprint $adopt) -ne $before -or (Sql $adopt 'SELECT last_value,is_called FROM public.teachers_id_seq') -ne $sequenceBefore) { throw 'Baseline modified application data or sequence state.' }
+    $after = (Fingerprint $adopt) -split "`n"
+    if (($after | Where-Object { $_ -notmatch '^(catalog_verification_decisions|admin_review_decisions|teacher_claims|teacher_analysis_snapshots)\|' }) -join "`n" -ne $before -or
+            (Sql $adopt 'SELECT count(*) FROM public.catalog_verification_decisions') -ne '0' -or
+            (Sql $adopt 'SELECT count(*) FROM public.admin_review_decisions') -ne '0' -or
+            (Sql $adopt 'SELECT count(*) FROM public.teacher_claims') -ne '0' -or
+            (Sql $adopt 'SELECT count(*) FROM public.teacher_analysis_snapshots') -ne '0' -or
+            (Sql $adopt 'SELECT last_value,is_called FROM public.teachers_id_seq') -ne $sequenceBefore) {
+        throw 'Schema adoption modified application data or sequence state.'
+    }
     if ((Sql $adopt "SELECT type FROM public.flyway_schema_history WHERE version='1'") -ne 'BASELINE') { throw 'Expected an explicit baseline, not executed V1.' }
 
     Sql $incompatible 'CREATE TABLE public.schema_test_marker(id integer)' | Out-Null
@@ -99,7 +114,7 @@ try {
     }
     Verify $fresh
     if ((Fingerprint $fresh) -ne $empty) { throw 'Application startup seeded data.' }
-    @('PASS: V1 on fresh PostgreSQL; verifier; no seed rows.',
+    @('PASS: V1–V8 on fresh PostgreSQL; V1 verifier; no seed rows.',
       'PASS: second migrate is a no-op.',
       'PASS: explicit baseline preserves a synthetic compatible schema and its row/sequence.',
       'PASS: nonempty unbaselined and incompatible schemas are refused.',

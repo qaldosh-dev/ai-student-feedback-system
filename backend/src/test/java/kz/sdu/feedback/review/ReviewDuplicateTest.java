@@ -94,11 +94,12 @@ class ReviewDuplicateTest {
         when(provider.moderate(anyString())).thenReturn(switch(state) {
             case SUBMITTED -> null;
             case PUBLISHED -> new ModerationResult(ModerationResult.Decision.ACCEPT,Set.of());
-            case NEEDS_CORRECTION -> new ModerationResult(ModerationResult.Decision.NEEDS_CORRECTION,Set.of(ModerationCategory.THREAT));
+            case NEEDS_CORRECTION, REJECTED -> new ModerationResult(ModerationResult.Decision.NEEDS_CORRECTION,Set.of(ModerationCategory.THREAT));
         });
         var first=mvc.perform(post(API).with(user(EMAIL).roles("STUDENT")).with(csrf()).contentType("application/json").content(body(2,"Initial feedback")))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         Long id=json.readTree(first).get("reviewId").longValue();
+        if (state == ReviewStatus.REJECTED) jdbc.update("update reviews set status = 'REJECTED' where id = ?", id);
         assertEquals(state,service.status(EMAIL,id).status()); clearInvocations(provider);
         var duplicate=mvc.perform(post(API).with(user(EMAIL).roles("STUDENT")).with(csrf()).contentType("application/json").content(body(5,"Different feedback")))
                 .andExpect(status().isConflict()).andReturn().getResponse().getContentAsString();

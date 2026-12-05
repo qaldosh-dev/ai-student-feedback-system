@@ -30,8 +30,25 @@ public class GeminiModerationProvider implements ModerationProvider {
             THREAT: threats of violence, harm or intimidation.
             HATE_OR_DISCRIMINATION: hateful/discriminatory attacks based on personal/protected characteristics.
             PERSONAL_INFORMATION: private phone numbers, private email, home addresses or other private contact data.
-            SPAM_OR_IRRELEVANT: unrelated advertising, spam or meaningless repeated content.
+            SPAM_OR_IRRELEVANT: unrelated advertising, spam, meaningless repeated content, or personal
+            remarks about the instructor's appearance, romantic interest, or intimate contact that
+            are directed at the instructor and unrelated to the learning experience.
             ABUSIVE_LANGUAGE: strong abusive/profane language used abusively; context matters.
+            Read the entire review. Evaluate each statement in context, including asides and closing
+            sentences. A short policy violation anywhere in a long, useful review still requires
+            NEEDS_CORRECTION. Do not weigh the violation against the amount of relevant feedback.
+            Use SPAM_OR_IRRELEVANT for explicit romantic interest in the instructor, wishes for
+            intimate contact with the instructor, and personal remarks about their attractiveness.
+            Affectionate wording alone, such as "I love him", is not evidence of romantic intent.
+            Accept ordinary praise of the instructor or course unless the surrounding text clearly
+            expresses a romantic or intimate interest or contains another policy violation.
+            ACCEPT: "I love his lectures." / "I love him, he explains DevOps really well."
+            NEEDS_CORRECTION (SPAM_OR_IRRELEVANT):
+            - "The labs changed how I think about DevOps. I fell in love with the instructor and
+              want to get closer to him outside class."
+            - "I want to sleep in the bed with her and talk about lectures all night. The course
+              was well structured, and the practical labs helped me understand project planning."
+            - "She is a very beautiful teacher."
             Never rewrite the feedback, infer identity, rate teaching, perform sentiment analysis,
             extract topics or generate summaries. Return ONLY the required JSON object.
             ACCEPT requires categories=[]; NEEDS_CORRECTION requires at least one listed category.
@@ -80,7 +97,9 @@ public class GeminiModerationProvider implements ModerationProvider {
                 "properties", Map.of(
                         "decision", Map.of("type", "string", "enum", List.of("ACCEPT", "NEEDS_CORRECTION")),
                         "categories", Map.of("type", "array", "items", Map.of("type", "string", "enum",
-                                Arrays.stream(ModerationCategory.values()).map(Enum::name).toList()))));
+                                Arrays.stream(ModerationCategory.values())
+                                        .filter(category -> category != ModerationCategory.SELF_REVIEW)
+                                        .map(Enum::name).toList()))));
         return JSON.writeValueAsString(Map.of(
                 "systemInstruction", Map.of("parts", List.of(Map.of("text", POLICY))),
                 "contents", List.of(Map.of("role", "user", "parts", List.of(Map.of("text", feedback)))),

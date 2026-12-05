@@ -6,6 +6,7 @@ import kz.sdu.feedback.schedule.repository.ExtractedScheduleEntryRepository;
 import kz.sdu.feedback.schedule.repository.ScheduleUploadRepository;
 import kz.sdu.feedback.schedule.repository.VerifiedCourseRepository;
 import kz.sdu.feedback.schedule.repository.PendingCatalogVerificationRepository;
+import kz.sdu.feedback.schedule.repository.CatalogVerificationDecisionRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,13 +19,16 @@ public class ScheduleExtractionService {
     private final ScheduleParser parser;
     private final VerifiedCourseRepository verified;
     private final PendingCatalogVerificationRepository pending;
+    private final CatalogVerificationDecisionRepository decisions;
 
     public ScheduleExtractionService(ScheduleUploadRepository uploads, ExtractedScheduleEntryRepository entries,
                                      ScheduleFileStorage files, SchedulePdfValidator validator, ScheduleParser parser,
-                                     VerifiedCourseRepository verified, PendingCatalogVerificationRepository pending) {
+                                     VerifiedCourseRepository verified, PendingCatalogVerificationRepository pending,
+                                     CatalogVerificationDecisionRepository decisions) {
         this.uploads = uploads; this.entries = entries; this.files = files; this.validator = validator; this.parser = parser;
         this.verified = verified;
         this.pending = pending;
+        this.decisions = decisions;
     }
 
     /** Internal service step, not an endpoint. Always reload/lock and revalidate, including legacy VALID uploads. */
@@ -38,6 +42,7 @@ public class ScheduleExtractionService {
         upload.finishValidation(checked.reason());
         verified.deleteForUpload(uploadId);
         pending.deleteForUpload(uploadId);
+        decisions.deleteForUpload(uploadId);
         if (checked.reason() != null) {
             entries.deleteByScheduleUploadId(uploadId);
             return null;

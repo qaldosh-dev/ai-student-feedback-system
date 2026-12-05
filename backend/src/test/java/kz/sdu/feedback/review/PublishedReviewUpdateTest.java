@@ -82,6 +82,25 @@ class PublishedReviewUpdateTest {
         assertEquals(2,row.getRating()); assertEquals("Original feedback",row.getText()); assertEquals(ReviewStatus.PUBLISHED,row.getStatus());
         verifyNoInteractions(provider);
     }
+    @Test void unchangedUpdateSkipsModerationAndRealEditStartsCooldown() throws Exception {
+        send("{\"rating\":2,\"text\":\"  Original feedback  \"}").andExpect(status().isBadRequest());
+        assertUnchanged();
+
+        when(provider.moderate("Original feedback")).thenReturn(accept());
+        send("{\"rating\":3,\"text\":\"Original feedback\"}").andExpect(status().isOk());
+        assertEquals(ReviewStatus.PUBLISHED, service.status(EMAIL, reviewId).status());
+        send("{\"rating\":4,\"text\":\"Original feedback\"}").andExpect(status().isTooManyRequests())
+                .andExpect(header().exists("Retry-After")).andExpect(jsonPath("$.availableAt").isString());
+        verify(provider).moderate("Original feedback");
+
+        new org.springframework.jdbc.core.JdbcTemplate(dataSource).update(
+                "UPDATE reviews SET last_published_edit_at=? WHERE id=?",
+                java.sql.Timestamp.from(Instant.now().minusSeconds(61)), reviewId);
+        when(provider.moderate("Original  feedback")).thenReturn(accept());
+        send("{\"rating\":3,\"text\":\"Original  feedback\"}").andExpect(status().isOk());
+        assertEquals("Original  feedback", service.status(EMAIL, reviewId).text());
+    }
+
     @ParameterizedTest @ValueSource(ints={1,5})
     void ownPublishedUpdateKeepsIdentityAndRemoderatesOnlyText(int rating) throws Exception {
         when(provider.moderate("Updated feedback")).thenReturn(accept());

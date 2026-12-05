@@ -12,7 +12,7 @@ const first = { courseOfferingId: 1, courseId: 10, teacherId: 20, courseCode: 'A
 const second = { ...first, courseOfferingId: 2, teacherId: 21, teacherName: 'Morgan Person', groupSections: ['04-N'] };
 const rows = [first, second];
 const query = target => reviewTargetQuery(target).toString();
-const render = (data = rows, search = '') => renderToStaticMarkup(createElement(MemoryRouter, {}, createElement(ReviewTargetSelection, { reviews: [], rows: data, search, onSelect() {}, onRate() {} })));
+const render = (data = rows, search = '', reviews = []) => renderToStaticMarkup(createElement(MemoryRouter, {}, createElement(ReviewTargetSelection, { reviews, rows: data, search, onSelect() {} })));
 const summary = html => html.match(/<section[\s\S]*?<\/section>/)?.[0] ?? '';
 
 test('eligible targets render once each in server order', () => {
@@ -20,19 +20,47 @@ test('eligible targets render once each in server order', () => {
   assert.equal((html.match(/<button /g) ?? []).length, 2);
   assert.ok(html.indexOf('Alex Person') < html.indexOf('Morgan Person'));
 });
+test('only courses with no previous review are listed and counted', () => {
+  const html = render(rows, '', [{ ...first, reviewId: 7, status: 'PUBLISHED' }]);
+  assert.match(html, /1 available review target<\/p>/);
+  assert.match(html, /Morgan Person/);
+  assert.doesNotMatch(html, /Alex Person/);
+});
+test('all-reviewed state links to My Reviews while the no-eligible-courses state links to schedules', () => {
+  const html = render([first], '', [{ ...first, reviewId: 7, status: 'SUBMITTED' }]);
+  assert.match(html, /You’ve reviewed all available courses/);
+  assert.match(html, /href="\/student\/reviews"[^>]*>My Reviews/);
+  assert.doesNotMatch(html, /Alex Person|Upload Schedule/);
+  assert.match(render([]), /href="\/student\/schedules"[^>]*>Upload Schedule/);
+});
+test('review selection cards show course and schedule details with a clear action', () => {
+  const html = render([first]);
+  assert.match(html, /<span class="course-code">ABC 100<\/span><h2>Alpha Subject<\/h2>/);
+  assert.match(html, /<dt>Teacher<\/dt><dd>Alex Person<\/dd>/);
+  assert.match(html, /<dt>Group \/ Section<\/dt><dd>01-N, 02-P<\/dd>/);
+  assert.match(html, /<dt>Academic Term<\/dt><dd>2026-2027 1 term<\/dd>/);
+  assert.match(html, /aria-label="Leave Review: ABC 100, Alex Person[^"]*">Leave Review<\/button>/);
+});
 test('no selection initially and exactly one after choosing a target', () => {
   assert.doesNotMatch(render(), /aria-pressed="true"/);
   assert.equal((render(rows, query(first)).match(/aria-pressed="true"/g) ?? []).length, 1);
   assert.equal((render(rows, query(second)).match(/aria-pressed="true"/g) ?? []).length, 1);
 });
-test('summary contains the selected course code and name', () => assert.match(summary(render(rows, query(first))), /ABC 100 — Alpha Subject/));
+test('summary puts the selected course code and name in its heading', () => {
+  const html = summary(render(rows, query(first)));
+  assert.match(html, /aria-labelledby="selected-target-title"/);
+  assert.match(html, /<span class="course-code">ABC 100<\/span><h2 id="selected-target-title">Alpha Subject<\/h2>/);
+});
 test('same course with different teachers cannot cross-select', () => {
   const html = summary(render(rows, query(first))); assert.match(html, /Alex Person/); assert.doesNotMatch(html, /Morgan Person/);
   assert.equal(resolveReviewTarget(rows, query(second)).target.teacherName, 'Morgan Person');
 });
 test('summary clearly includes term and aggregated groups', () => {
-  const html = summary(render(rows, query(first))); assert.match(html, /Academic Term:/); assert.match(html, /2026-2027 1 term/);
-  assert.match(html, /Group \/ Section:/); assert.match(html, /01-N, 02-P/);
+  const html = summary(render(rows, query(first)));
+  assert.match(html, /<dt>Academic Term<\/dt><dd>2026-2027 1 term<\/dd>/);
+  assert.match(html, /<dt>Group \/ Section<\/dt><dd>01-N, 02-P<\/dd>/);
+  assert.match(html, /<dt>Teacher<\/dt><dd>Alex Person<\/dd>/);
+  assert.ok(html.indexOf('</dl>') < html.indexOf('class="review-target-draft"'));
 });
 test('same teacher with different courses remains separately selectable', () => {
   const other = { ...first, courseOfferingId: 3, courseId: 11, courseCode: 'ABC 200', courseName: 'Beta Subject' };
@@ -40,7 +68,7 @@ test('same teacher with different courses remains separately selectable', () => 
   assert.doesNotMatch(summary(render([first, other], query(other))), /Alpha Subject/);
 });
 test('aggregated US20 target for repeated uploads and groups yields one option', () => {
-  const html = render([first]); assert.match(html, /1 available review targets/);
+  const html = render([first]); assert.match(html, /1 available review target<\/p>/);
   assert.equal((html.match(/<button /g) ?? []).length, 1);
   assert.doesNotMatch(query(first), /groupSection|uploadId|teacherId|courseId=/);
 });
@@ -80,7 +108,7 @@ test('server excludes self-review target: no action or create form, including a 
   for (const search of ['', query(first), ratedQuery(first, 5)]) {
     const html = render(eligible, search);
     assert.doesNotMatch(html, /Alex Person|Selected review target|out of 5|<textarea|type="submit"/);
-    assert.match(html, /aria-label="Review ABC 100, Morgan Person/);
+    assert.match(html, /aria-label="Leave Review: ABC 100, Morgan Person/);
     assert.doesNotMatch(html, /teacherId|linkedTeacherId|Teacher ID/);
     if (search) assert.match(html, /This course is not available for review/);
   }
@@ -167,7 +195,7 @@ test('invalid optional rating cannot grant eligibility to unavailable/pending/ot
 test('switching targets omits legacy URL rating; per-target storage restores drafts separately', () => {
   let search = ratedQuery(first, 4);
   const view = ReviewTargetSelection({ reviews: [], rows, search, onRate() {}, onSelect(target) { search = query(target); } });
-  findElement(view, e => e.type === 'button' && e.props['aria-label']?.startsWith('Review ABC 100, Morgan')).props.onClick();
+  findElement(view, e => e.type === 'button' && e.props['aria-label']?.startsWith('Leave Review: ABC 100, Morgan')).props.onClick();
   assert.equal(resolveReviewTarget(rows, search).target, second); assert.equal(readReviewRating(search), null);
 });
 test('clicking the already-selected target does not erase its rating', () => {
@@ -175,6 +203,17 @@ test('clicking the already-selected target does not erase its rating', () => {
   const view = ReviewTargetSelection({ reviews: [], rows, search: ratedQuery(first, 4), onRate() {}, onSelect() { calls++; } });
   findElement(view, e => e.type === 'button' && e.props['aria-pressed']).props.onClick();
   assert.equal(calls, 0);
+});
+test('mounted eligible target gives focus and scroll position to the summary', () => {
+  const calls = [];
+  const view = ReviewTargetSelection({ reviews: [], rows, search: query(first), onSelect() {} });
+  const section = findElement(view, e => e.type === 'section');
+  assert.equal(section.props.tabIndex, -1);
+  section.props.ref({
+    focus: options => calls.push(['focus', options]),
+    scrollIntoView: options => calls.push(['scroll', options]),
+  });
+  assert.deepEqual(calls, [['focus', { preventScroll: true }], ['scroll', { block: 'start' }]]);
 });
 test('new target URL omits rating; legacy direct URL rating is readable', () => {
   for (const target of [{ ...first, academicTerm: '2025-2026 2 term' }, { ...first, courseOfferingId: 3, courseId: 12 }]) {

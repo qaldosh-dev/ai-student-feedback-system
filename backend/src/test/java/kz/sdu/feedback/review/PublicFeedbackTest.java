@@ -124,7 +124,28 @@ class PublicFeedbackTest {
         mvc.perform(get(url()).param("academicTerm", TERM)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.courseOfferingId").isEmpty()).andExpect(jsonPath("$.feedback.length()").value(0));
         mvc.perform(get(url())).andExpect(status().isOk()).andExpect(jsonPath("$.courseOfferingId").isEmpty())
-                .andExpect(jsonPath("$.availableTargets.length()").value(5)).andExpect(jsonPath("$.feedback.length()").value(0));
+                .andExpect(jsonPath("$.availableTargets.length()").value(3)).andExpect(jsonPath("$.feedback.length()").value(0));
+    }
+    @Test void emptyCatalogTermIsOmittedAndOldLinksStillOfferPublishedTerms() throws Exception {
+        mvc.perform(get(url()).param("academicTerm", "Fall 2026")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.academicTerm").isEmpty())
+                .andExpect(jsonPath("$.availableTargets.length()").value(3));
+        var response = json.readTree(read(first, "Fall 2026"));
+        assertEquals(0, response.get("feedback").size());
+        for (var target : response.get("availableTargets")) {
+            assertNotEquals("Fall 2026", target.get("academicTerm").stringValue());
+        }
+    }
+    @Test void catalogTermWithPublishedFeedbackRemainsAvailable() throws Exception {
+        save(first, "Fall 2026", "Published Fall feedback", ReviewStatus.PUBLISHED);
+        mvc.perform(get(url()).param("academicTerm", "Fall 2026")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.courseOfferingId").value(first.getId()))
+                .andExpect(jsonPath("$.feedback[0].text").value("Published Fall feedback"));
+    }
+    @Test void oldCatalogLinkOpensTheOnlyPublishedTarget() throws Exception {
+        mvc.perform(get(url(teacher.getId(), otherCourse.getId())).param("academicTerm", "Fall 2026"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.academicTerm").value(TERM))
+                .andExpect(jsonPath("$.feedback[0].text").value("Other course"));
     }
     @Test void uniquePublicTargetCanBeResolvedWithoutGuessing() throws Exception {
         mvc.perform(get(url()).param("academicTerm", "2025-2026 1 term")).andExpect(status().isOk())

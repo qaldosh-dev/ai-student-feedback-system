@@ -20,7 +20,7 @@ const flagged = { ...published, reviewId: 8, status: 'NEEDS_CORRECTION', text: '
   submittedAt: '2026-10-05T07:00:00Z', moderationReasons: [{ category: 'THREAT', message: 'Remove threatening language.' }] };
 const submitted = { ...published, reviewId: 9, status: 'SUBMITTED', text: 'Awaiting feedback', moderatedAt: null, submittedAt: '2026-10-04T07:00:00Z' };
 const defaults = { reviews: [published, flagged, submitted], loading: false, error: '', editing: null,
-  onEdit() {}, onCancel() {}, onRefresh() {}, onSessionExpired() {} };
+  onCancel() {}, onRefresh() {}, onSessionExpired() {} };
 const render = (props = {}) => renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: ['/student/reviews'] },
   createElement(MyReviewsContent, { ...defaults, ...props })));
 function network(handler) {
@@ -39,7 +39,7 @@ test('own history loads independently on every direct load/refresh with session,
     assert.ok(html.indexOf('Current feedback') < html.indexOf('Flagged feedback'));
     assert.ok(html.indexOf('Flagged feedback') < html.indexOf('Awaiting feedback'));
     assert.match(html, /ABC 100/); assert.match(html, /Alpha Subject/); assert.match(html, /Alex Example/);
-    assert.match(html, /2026-2027 1 term/); assert.match(html, /4 \/ 5/); assert.match(html, /Submitted:/);
+    assert.match(html, /2026-2027 1 term/); assert.match(html, /4 \/ 5/); assert.doesNotMatch(html, /Submitted:/);
   }
   assert.equal(calls.length, 2);
   for (const { url, options } of calls) {
@@ -56,13 +56,44 @@ test('loading, empty and failed states are distinct; failure retains existing re
   assert.match(html, /role="alert"/); assert.match(html, /Current feedback/); assert.match(html, /Refresh reviews/);
   assert.doesNotMatch(html, /Edit Review|Fix Feedback/);
 });
-test('Published offers editing; flagged offers existing US27 status route and friendly reasons; Submitted has no edit/fix', () => {
-  assert.match(render({ reviews: [published] }), /Edit Review/);
+test('Published and Submitted link to details; correction links to the existing US27 screen', () => {
+  const publishedHtml = render({ reviews: [published] });
+  assert.match(publishedHtml, /href="\/student\/reviews\/7\/status"[^>]*>View Review/);
+  assert.doesNotMatch(publishedHtml, /Edit Review|passed moderation/);
   const flaggedHtml = render({ reviews: [flagged] });
-  assert.match(flaggedHtml, /Remove threatening language/); assert.match(flaggedHtml, /href="\/student\/reviews\/8\/status"[^>]*>Fix Feedback/);
-  assert.doesNotMatch(flaggedHtml, /THREAT|Edit Review|textarea/);
+  assert.match(flaggedHtml, /1 issue to fix/); assert.match(flaggedHtml, /href="\/student\/reviews\/8\/status"[^>]*>Fix Feedback/);
+  assert.doesNotMatch(flaggedHtml, /Remove threatening language|THREAT|Edit Review|textarea/);
   const submittedHtml = render({ reviews: [submitted] });
-  assert.match(submittedHtml, /awaiting moderation/); assert.doesNotMatch(submittedHtml, /Edit Review|Fix Feedback|textarea/);
+  assert.match(submittedHtml, /href="\/student\/reviews\/9\/status"[^>]*>View Review/);
+  assert.match(submittedHtml, /\/student\/reviews\/9\/status\?edit=1"[^>]*>Edit Review/);
+  assert.doesNotMatch(submittedHtml, /awaiting moderation|Fix Feedback|textarea/);
+});
+test('review cards separate the rating and status, feedback preview, and correction action', () => {
+  const html = render({ reviews: [flagged] });
+  assert.match(html, /<header[^>]*>[\s\S]*?aria-label="Rating: 4 out of 5"[\s\S]*?Needs Correction<\/span><\/div><\/header>/);
+  assert.match(html, /class="my-review-stars" aria-hidden="true">★★★★☆<\/span>/);
+  assert.doesNotMatch(html, /<time|Submitted:/i);
+  assert.match(html, /<blockquote[^>]*aria-label="Your feedback"><p class="my-review-preview">Flagged feedback<\/p><\/blockquote>/);
+});
+test('rejected feedback keeps the decision badge and details link in the list', () => {
+  const html = render({ reviews: [{ ...flagged, status: 'REJECTED' }] });
+  assert.match(html, /data-status="REJECTED"[\s\S]*?status-danger">Rejected/);
+  assert.match(html, /href="\/student\/reviews\/8\/status"[^>]*>View Review<\/a>/);
+  assert.doesNotMatch(html, /An administrator rejected|Remove threatening language|Edit Review|Fix Feedback/);
+});
+test('published and submitted retain stars and their distinct status badges', () => {
+  const html = render({ reviews: [{ ...published, rating: 5 }, { ...submitted, rating: 1 }] });
+  assert.match(html, /★★★★★/);
+  assert.match(html, /★☆☆☆☆/);
+  assert.match(html, /data-status="PUBLISHED"[\s\S]*?status-badge[^>]*>Published<\/span>/);
+  assert.match(html, /data-status="SUBMITTED"[\s\S]*?status-badge[^>]*>Submitted<\/span>/);
+});
+test('history keeps one short preview and counts issues without listing the reasons', () => {
+  const html = render({ reviews: [{ ...flagged, text: 'Start\n\nsecond line ' + 'x'.repeat(150) + ' end of feedback',
+    moderationReasons: [...flagged.moderationReasons, { category: 'SPAM', message: 'Remove unrelated material.' }] }] });
+  assert.match(html, /class="my-review-preview">Start second line x+…<\/p>/);
+  assert.match(html, />Fix Feedback<\/a><span class="my-review-issue-count">2 issues to fix<\/span>/);
+  assert.doesNotMatch(html, /end of feedback|Remove unrelated material|Remove threatening language/);
 });
 test('Published editor preloads current rating/text, shares rating component and can cancel', () => {
   const html = render({ reviews: [published], editing: 7 });
@@ -70,7 +101,17 @@ test('Published editor preloads current rating/text, shares rating component and
   assert.match(html, /maxLength="2000"/i); assert.match(html, /Save Changes/); assert.match(html, /Cancel/);
   assert.match(html, /moderation again/); assert.doesNotMatch(html, /courseOfferingId|authorId|Delete|Archive/);
 });
-const formProps = { reviewId: 7, draft: { rating: 4, text: 'Current feedback' }, pending: false, onChange() {}, onSubmit() {}, onCancel() {} };
+const formProps = { reviewId: 7, draft: { rating: 4, text: 'Current feedback' }, pending: false, changed: true, onChange() {}, onSubmit() {}, onCancel() {} };
+
+test('published form blocks unchanged drafts and active cooldown', () => {
+  let calls = 0;
+  for (const options of [{ changed: false }, { waitSeconds: 42 }]) {
+    const form = PublishedReviewForm({ ...formProps, ...options, onSubmit: () => calls++ });
+    assert.match(renderToStaticMarkup(form), /<button type="submit"[^>]*disabled/);
+    form.props.onSubmit({ preventDefault() {} });
+  }
+  assert.equal(calls, 0);
+});
 // Traverse element props for the real controlled form callbacks, without a second implementation.
 function elements(element) {
   if (!element || typeof element !== 'object') return [];
@@ -112,14 +153,24 @@ for (const status of ['PUBLISHED', 'NEEDS_CORRECTION', 'SUBMITTED']) test(`US28 
   assert.deepEqual(JSON.parse(calls[0].options.body), { rating: 2, text: 'Updated content' });
   assert.equal(calls[1].url, '/api/student/reviews'); assert.equal((html.match(/<h2>/g) ?? []).length, 1);
   assert.match(html, /Updated content/); assert.match(html, /2 \/ 5/); assert.doesNotMatch(html, /Current feedback/);
-  if (status === 'PUBLISHED') assert.match(html, /Edit Review/);
+  if (status === 'PUBLISHED') assert.match(html, /View Review/);
   if (status === 'NEEDS_CORRECTION') assert.match(html, /Fix Feedback/);
-  if (status === 'SUBMITTED') assert.doesNotMatch(html, /Edit Review|Fix Feedback/);
+  if (status === 'SUBMITTED') { assert.match(html, /Edit Review/); assert.doesNotMatch(html, /Fix Feedback/); }
+});
+
+test('editing submitted feedback saves through the status-specific endpoint', async () => {
+  network(async (url, options) => {
+    assert.equal(url, '/api/student/reviews/7/submitted');
+    assert.equal(options.method, 'PUT');
+    assert.deepEqual(JSON.parse(options.body), { rating: 3, text: 'New feedback' });
+    return { ok: true, status: 200, json: async () => receipt };
+  });
+  await updatePublishedReview(7, 3, 'New feedback', true);
 });
 test('US27 correction is visible when My Reviews is revisited', async () => {
   network(async (url, options) => ({ ok: true, status: 200, json: async () => options.method === 'PUT'
     ? { ...receipt, reviewId: 8 } : [{ ...flagged, status: 'PUBLISHED', text: 'Corrected content', moderationReasons: [] }] }));
-  await correctReview(8, 'Corrected content');
+  await correctReview(8, 4, 'Corrected content');
   const html = render({ reviews: await getOwnReviews(new AbortController().signal) });
   assert.match(html, /Corrected content/); assert.doesNotMatch(html, /Flagged feedback|Fix Feedback/);
   assert.equal((html.match(/<h2>/g) ?? []).length, 1);

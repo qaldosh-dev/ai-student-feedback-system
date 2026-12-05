@@ -40,7 +40,7 @@ test('summary counts source rows, not grouped courses, and leaves input unchange
   const entries = Object.freeze(Array.from({ length: 10 }, () => Object.freeze({
     courseCode: 'ABC 100', verificationStatus: 'VERIFIED', verificationReason: null,
   })));
-  assert.deepEqual(summarizeVerification(entries), { extracted: 10, verified: 10, pending: 0, notChecked: 0 });
+  assert.deepEqual(summarizeVerification(entries), { extracted: 10, verified: 10, pending: 0, rejected: 0, notChecked: 0 });
   assert.equal(entries.length, 10);
 });
 
@@ -50,11 +50,18 @@ test('mixed summary counts verified, pending and not checked separately', () => 
     { verificationStatus: 'PENDING', verificationReason: 'COURSE_NOT_FOUND' },
     { verificationStatus: 'PENDING', verificationReason: 'TEACHER_NOT_FOUND' },
   ];
-  assert.deepEqual(summarizeVerification(entries), { extracted: 10, verified: 8, pending: 2, notChecked: 0 });
+  assert.deepEqual(summarizeVerification(entries), { extracted: 10, verified: 8, pending: 2, rejected: 0, notChecked: 0 });
   entries.push({ verificationStatus: 'NOT_CHECKED', verificationReason: null });
-  assert.deepEqual(summarizeVerification(entries), { extracted: 11, verified: 8, pending: 2, notChecked: 1 });
+  assert.deepEqual(summarizeVerification(entries), { extracted: 11, verified: 8, pending: 2, rejected: 0, notChecked: 1 });
 });
 
 test('empty summary stays zero', () => {
-  assert.deepEqual(summarizeVerification([]), { extracted: 0, verified: 0, pending: 0, notChecked: 0 });
+  assert.deepEqual(summarizeVerification([]), { extracted: 0, verified: 0, pending: 0, rejected: 0, notChecked: 0 });
+});
+
+test('a rejected entry has a separate status and count', () => {
+  const entry = { verificationStatus: 'REJECTED', verificationReason: null };
+  assert.equal(verificationPresentation(entry).label, 'Rejected');
+  assert.match(verificationPresentation(entry).reason, /administrator/);
+  assert.deepEqual(summarizeVerification([entry]), { extracted: 1, verified: 0, pending: 0, rejected: 1, notChecked: 0 });
 });

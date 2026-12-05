@@ -21,6 +21,7 @@ public class VerifiedCourseService {
     private final ExtractedScheduleEntryRepository entries;
     private final VerifiedCourseRepository verified;
     private final PendingCatalogVerificationRepository pending;
+    private final CatalogVerificationDecisionRepository decisions;
     private final CourseRepository courses;
     private final TeacherRepository teachers;
     private final CourseOfferingRepository offerings;
@@ -28,10 +29,11 @@ public class VerifiedCourseService {
     public VerifiedCourseService(ScheduleUploadService schedules, ScheduleUploadRepository uploads,
             ExtractedScheduleEntryRepository entries, VerifiedCourseRepository verified,
             CourseRepository courses, TeacherRepository teachers, CourseOfferingRepository offerings,
-            PendingCatalogVerificationRepository pending) {
+            PendingCatalogVerificationRepository pending, CatalogVerificationDecisionRepository decisions) {
         this.schedules = schedules; this.uploads = uploads; this.entries = entries; this.verified = verified;
         this.courses = courses; this.teachers = teachers; this.offerings = offerings;
         this.pending = pending;
+        this.decisions = decisions;
     }
 
     /** Lazily reconcile derived matches. Source entries and catalog records are never changed here. */
@@ -57,8 +59,17 @@ public class VerifiedCourseService {
             verified.findBySourceEntryScheduleUploadId(id).forEach(v -> existing.put(v.getSourceEntry().getId(), v));
             var unresolved = new HashMap<Long, PendingCatalogVerification>();
             pending.findBySourceEntryScheduleUploadId(id).forEach(p -> unresolved.put(p.getSourceEntry().getId(), p));
+            var reviewed = new HashMap<Long, CatalogVerificationDecision>();
+            decisions.findForUpload(id).forEach(d -> reviewed.put(d.getSourceEntryId(), d));
             for (var entry : entries.findForDisplay(id)) {
-                var outcome = match(entry, catalogCourses, catalogTeachers, catalogOfferings);
+                var decision = reviewed.get(entry.getId());
+                if (decision != null && decision.getCourseOffering() == null) continue;
+                if (decision != null && !compatible(entry, decision.getCourseOffering())) {
+                    decisions.delete(decision);
+                    decision = null;
+                }
+                var outcome = decision == null ? match(entry, catalogCourses, catalogTeachers, catalogOfferings)
+                        : MatchResult.verified(decision.getCourseOffering());
                 var match = outcome.offering();
                 var previous = existing.remove(entry.getId());
                 var previousPending = unresolved.remove(entry.getId());
@@ -91,8 +102,7 @@ public class VerifiedCourseService {
 
     private MatchResult match(ExtractedScheduleEntry entry, List<Course> courses,
                                  List<Teacher> teachers, List<CourseOffering> offerings) {
-        if (java.util.stream.Stream.of(entry.getCourseCode(), entry.getCourseName(), entry.getTeacherName(),
-                entry.getGroupSection(), entry.getAcademicTerm()).anyMatch(s -> normalize(s).isEmpty()))
+        if (!complete(entry))
             return MatchResult.pending(Reason.INCOMPLETE_ENTRY);
         var courseMatches = courses.stream().filter(c -> normalize(c.getCode()).equals(normalize(entry.getCourseCode()))).toList();
         var teacherMatches = teachers.stream().filter(t -> normalize(t.getName()).equals(normalize(entry.getTeacherName()))).toList();
@@ -120,6 +130,17 @@ public class VerifiedCourseService {
         }
         static MatchResult verified(CourseOffering offering) { return new MatchResult(offering, null); }
         static MatchResult pending(Reason reason) { return new MatchResult(null, reason); }
+    }
+
+    static boolean compatible(ExtractedScheduleEntry entry, CourseOffering offering) {
+        return complete(entry) && normalize(entry.getCourseCode()).equals(normalize(offering.getCourse().getCode()))
+                && normalize(entry.getCourseName()).equals(normalize(offering.getCourse().getName()))
+                && normalize(entry.getTeacherName()).equals(normalize(offering.getTeacher().getName()));
+    }
+
+    private static boolean complete(ExtractedScheduleEntry entry) {
+        return java.util.stream.Stream.of(entry.getCourseCode(), entry.getCourseName(), entry.getTeacherName(),
+                entry.getGroupSection(), entry.getAcademicTerm()).noneMatch(s -> normalize(s).isEmpty());
     }
 
     private static String normalize(String value) {

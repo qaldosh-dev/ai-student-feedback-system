@@ -30,8 +30,10 @@ export default function ScheduleUploadForm({ onUploaded }: { onUploaded?: () => 
     try {
       const result = await uploadSchedule(file);
       setUpload(result);
-      notify(result.status === 'INVALID' ? 'uploadInvalid' : 'uploadSuccess');
-      onUploaded?.();
+      if (!result.duplicate) {
+        notify(result.status === 'INVALID' ? 'uploadInvalid' : 'uploadSuccess');
+        onUploaded?.();
+      }
       setFile(null);
       if (input.current) input.current.value = '';
     } catch (failure) {
@@ -42,8 +44,8 @@ export default function ScheduleUploadForm({ onUploaded }: { onUploaded?: () => 
   }
 
   return <section aria-labelledby="schedule-upload-title" className="schedule-upload">
-    <h2 id="schedule-upload-title">Upload Schedule</h2>
-    <p>Upload the Detailed/Full version of your SDU Schedule PDF, including course names, teachers and groups/sections. The Compact/Short version does not contain enough details. Extracted information will be available below.</p>
+    <h2 id="schedule-upload-title">Choose your PDF</h2>
+    <p>Use the version that includes course names, teachers and groups or sections. The Compact/Short version leaves out details needed for verification.</p>
     <form onSubmit={submit} className="registration-form">
       <label htmlFor="schedule-file">Schedule PDF</label>
       <input ref={input} id="schedule-file" type="file" accept=".pdf,application/pdf" disabled={busy}
@@ -54,12 +56,15 @@ export default function ScheduleUploadForm({ onUploaded }: { onUploaded?: () => 
     {busy && <p role="status">Uploading and validating your schedule…</p>}
     {error && <p className="account-error" role="alert">{error}</p>}
     {upload && <div className={`state-message area-details${upload.status === 'INVALID' ? ' error-message' : ''}`} role="status">
-      <p><strong>{upload.status === 'VALID' ? 'Schedule uploaded successfully'
+      <p><strong>{upload.duplicate ? 'You’ve already uploaded this schedule.'
+        : upload.status === 'VALID' ? 'Schedule uploaded successfully'
         : upload.status === 'INVALID' ? 'File uploaded, but validation failed.' : 'File uploaded successfully'}</strong></p>
       <p>{upload.originalFilename}</p>
       <p>Uploaded: {new Date(upload.uploadedAt).toLocaleString()}</p>
       <p>Status: <StatusBadge status={upload.status} /></p>
-      {upload.status === 'VALID' && <Link className="student-link-button" to={`/student/schedules/${upload.id}`}>View extracted information</Link>}
+      {upload.status === 'VALID' && <Link className="student-link-button" to={`/student/schedules/${upload.id}`}>
+        {upload.duplicate ? 'View existing upload' : 'View extracted information'}
+      </Link>}
       {upload.validationMessage && <p>{upload.validationMessage}</p>}
     </div>}
   </section>;

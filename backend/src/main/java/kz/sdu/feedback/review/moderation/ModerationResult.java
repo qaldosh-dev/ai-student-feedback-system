@@ -10,7 +10,8 @@ public record ModerationResult(Decision decision, Set<ModerationCategory> catego
         if (decision == null || categories == null)
             throw new IllegalArgumentException("Incomplete moderation result.");
         categories = Set.copyOf(categories);
-        if ((decision == Decision.ACCEPT) != categories.isEmpty())
+        if (categories.contains(ModerationCategory.SELF_REVIEW)
+                || (decision == Decision.ACCEPT) != categories.isEmpty())
             throw new IllegalArgumentException("Inconsistent moderation result.");
     }
 }

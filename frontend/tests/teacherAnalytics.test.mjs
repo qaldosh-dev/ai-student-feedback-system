@@ -14,7 +14,7 @@ const { TeacherAnalyticsContent } = await server.ssrLoadModule('/src/pages/Teach
 const { getTeacherAnalytics, analyticsQuery } = await server.ssrLoadModule('/src/api/teacherAnalytics.ts');
 const term = '2026-2027 1 term';
 const courses = [
-  { courseId: 10, courseCode: 'ABC 100', courseName: 'Alpha Subject', academicTerms: ['Fall 2026', term, ` ${term} `] },
+  { courseId: 10, courseCode: 'ABC 100', courseName: 'Alpha Subject', academicTerms: [term, ` ${term} `] },
   { courseId: 20, courseCode: 'DEF 200', courseName: 'Second Subject', academicTerms: ['Spring 2025'] },
 ];
 const data = { courses, selectedCourseId: 10, selectedAcademicTerm: term, hasPublishedFeedback: true, privacyThresholdMet: true };
@@ -29,12 +29,12 @@ function elements(node) {
 test('renders only server-owned courses, exact terms and selected scope', () => {
   const html = render();
   assert.equal((html.match(/<select/g) ?? []).length, 2);
-  for (const label of ['Course', 'Academic Term', 'ABC 100', 'Alpha Subject', 'DEF 200', 'Second Subject', term, 'Fall 2026'])
+  for (const label of ['Course', 'Academic Term', 'ABC 100', 'Alpha Subject', 'DEF 200', 'Second Subject', term])
     assert.ok(html.includes(label));
-  assert.match(html, /Selected: ABC 100 — Alpha Subject/);
-  assert.match(html, /Published feedback is available for this selection/);
+  assert.match(html, /value="10" selected=""/);
+  assert.match(html, /aria-label="Analytics selection"/);
   assert.ok(html.includes(`value=" ${term} "`));
-  assert.doesNotMatch(html, /Spring 2025|Foreign Subject/);
+  assert.doesNotMatch(html, /Fall 2026|Spring 2025|Foreign Subject/);
 });
 test('course selection discards stale term; server response supplies the new course terms', () => {
   let selection;
@@ -42,7 +42,7 @@ test('course selection discards stale term; server response supplies the new cou
   elements(tree).find(node => node.props?.id === 'analytics-course').props.onChange({ target: { value: '20' } });
   assert.equal(selection, 'courseId=20');
   const html = render({ data: { ...data, selectedCourseId: 20, selectedAcademicTerm: 'Spring 2025', hasPublishedFeedback: false } });
-  assert.match(html, /Selected: DEF 200 — Second Subject/);
+  assert.match(html, /value="20" selected=""/);
   assert.match(html, /Spring 2025/); assert.doesNotMatch(html, /Fall 2026|2026-2027/);
 });
 test('term selection preserves exact strings and selected course in URL', () => {
@@ -129,8 +129,10 @@ test('routing, URL reload, session expiry and Teacher-only navigation remain wir
   const area = await readFile(new URL('../src/pages/RoleAreaPage.tsx', import.meta.url), 'utf8');
   const page = await readFile(new URL('../src/pages/TeacherAnalyticsPage.tsx', import.meta.url), 'utf8');
   assert.match(routes, /path="\/teacher\/analytics" element={<ProtectedRoute requiredRole="TEACHER"><TeacherAnalyticsPage/);
-  assert.match(area, /role === 'TEACHER' && home && !loading && !error && <p><Link to="\/teacher\/analytics">Teacher Analytics/);
-  assert.match(area, /to="\/teacher\/feedback">Course Feedback/); assert.match(area, /My Profile/);
+  assert.match(routes, /<RoleWorkspace role="TEACHER"/);
+  assert.match(area, /role === 'TEACHER' \? <TeacherHome linkedTeacher={home.linkedTeacher}/);
+  assert.match(area, /to="\/teacher\/analytics">Teacher Analytics/);
+  assert.match(area, /to="\/teacher\/feedback" title="Course Feedback"/); assert.match(area, /My Profile/);
   assert.match(page, /useSearchParams\(\)/); assert.match(page, /getTeacherAnalytics\(query, controller.signal\)/);
   assert.match(page, /key=\{`\$\{currentUser\?\.id\}:\$\{currentUser\?\.linkedTeacher\?\.id\}:\$\{query\}`\}/);
   assert.match(page, /AccountSessionExpired\) expireSession\(\)/); assert.match(page, /return \(\) => controller.abort\(\)/);

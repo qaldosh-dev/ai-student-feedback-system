@@ -135,6 +135,52 @@ class MoodleCatalogImportServiceTest {
         assertEquals(0, offerings.count());
     }
 
+    @Test void adminPreviewsAndAppliesOnlyConfirmedDisplayNameChangesAndAdditions() {
+        service.importApproved(map(record(10, 1, "Teacher A", "CSS 114", "Programming")));
+        var updated = map(record(10, 1, "TEACHER A", "CSS 114", "PROGRAMMING"),
+                record(12, 2, "New teacher", "CSS 202", "Databases"));
+        var preview = service.previewChanges(updated);
+        assertEquals(2, preview.nameChanges().size());
+        assertEquals(1, preview.offerings().size());
+        assertEquals("Teacher A", teachers.findAll().getFirst().getName());
+        assertEquals(preview, service.applyChanges(updated, preview));
+        assertTrue(teachers.findAll().stream().anyMatch(t -> t.getName().equals("TEACHER A")));
+        assertTrue(courses.findAll().stream().anyMatch(c -> c.getName().equals("PROGRAMMING")));
+        var again = service.previewChanges(updated);
+        assertTrue(again.nameChanges().isEmpty());
+        assertEquals(0, again.summary().offeringsCreated());
+        assertEquals(2, again.summary().offeringsReused());
+    }
+
+    @Test void adminRejectsChangedPlanEvenWhenCountsLookTheSame() {
+        var first = map(record(10, 1, "A", "CSS 114", "Programming"));
+        var second = map(record(11, 2, "B", "CSS 212", "Databases"));
+        var both = map(record(10, 1, "A", "CSS 114", "Programming"), record(11, 2, "B", "CSS 212", "Databases"));
+        // Same counts for two different plans cannot authorize different inserts.
+        assertEquals(service.previewChanges(first).summary(), service.previewChanges(second).summary());
+        assertThrows(MoodleCatalogImportService.StalePreview.class,
+                () -> service.applyChanges(second, service.previewChanges(first)));
+        var preview = service.previewChanges(both);
+        service.importApproved(first);
+        assertThrows(MoodleCatalogImportService.StalePreview.class, () -> service.applyChanges(both, preview));
+        assertEquals(1, offerings.count());
+    }
+
+    @Test void adminConflictsPreventAnyWritesAndManualCourseKeepsItsName() {
+        var manualCourse = courses.saveAndFlush(new Course("CSS 114", "PROGRAMMING"));
+        var manualTeacher = teachers.saveAndFlush(new Teacher("Seed", "Department"));
+        offerings.saveAndFlush(new CourseOffering(manualTeacher, manualCourse, "Fall 2026", "A"));
+        var initial = map(record(10, 1, "A", "CSS 114", "Programming"));
+        assertTrue(service.previewChanges(initial).nameChanges().isEmpty());
+        var contradictory = map(record(10, 1, "A", "CSS 114", "Wrong"),
+                record(11, 2, "B", "CSS 212", "Databases"));
+        var preview = service.previewChanges(contradictory);
+        assertFalse(preview.summary().conflicts().isEmpty());
+        assertThrows(MoodleCatalogImportService.StalePreview.class, () -> service.applyChanges(contradictory, preview));
+        assertEquals(1, teachers.count());
+        assertEquals("PROGRAMMING", courses.findAll().getFirst().getName());
+    }
+
     private MoodleImportMapper.Result map(MoodleCourseRecord... records) {
         return new MoodleImportMapper().map(List.of(records));
     }

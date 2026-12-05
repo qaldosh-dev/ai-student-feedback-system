@@ -1,10 +1,10 @@
 import StatusBadge from '../components/StatusBadge';
 import EmptyState from '../components/EmptyState';
 import LoadingState from '../components/LoadingState';
-import { useEffect, useState } from 'react';
-import { useParams } from 'react-router';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useParams } from 'react-router';
 import { AccountSessionExpired } from '../api/auth';
-import { getExtractedSchedule } from '../api/scheduleUploads';
+import { getExtractedSchedule, listVerifiedCourses } from '../api/scheduleUploads';
 import type { ExtractedSchedule } from '../api/scheduleUploads';
 import { useAuth } from '../auth/AuthContext';
 import { summarizeVerification, verificationPresentation } from './verificationPresentation';
@@ -22,6 +22,35 @@ function ScheduleDetails({ uploadId }: { uploadId: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const verificationRequest = useRef<AbortController | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState('');
+  const [checked, setChecked] = useState(false);
+
+  useEffect(() => () => verificationRequest.current?.abort(), []);
+
+  async function checkCourses() {
+    if (verificationRequest.current) return;
+    const request = new AbortController();
+    verificationRequest.current = request;
+    setChecking(true);
+    setCheckError('');
+    try {
+      await listVerifiedCourses(request.signal);
+      const result = await getExtractedSchedule(uploadId, request.signal);
+      if (!request.signal.aborted) {
+        setData(result);
+        setChecked(true);
+      }
+    } catch (failure) {
+      if (request.signal.aborted) return;
+      if (failure instanceof AccountSessionExpired) expireSession();
+      else setCheckError('Could not finish checking courses. Try again.');
+    } finally {
+      verificationRequest.current = null;
+      if (!request.signal.aborted) setChecking(false);
+    }
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -56,9 +85,21 @@ function ScheduleDetails({ uploadId }: { uploadId: string }) {
         {data.upload.academicTerms.map(term => <p key={term}><strong>Academic Term:</strong> {term}</p>)}
         {data.upload.validationMessage && <p>{data.upload.validationMessage}</p>}
       </div>
-      {data.entries.length === 0 ? <EmptyState title="No extracted schedule information is available for this upload." description="Check the validation result above before uploading another schedule." /> : <>
-        <p>{summary.extracted} extracted entries · {summary.verified} verified · {summary.pending} pending
+      {data.entries.length === 0 ? <EmptyState title="No schedule entries could be extracted."
+        description={data.upload.validationMessage ?? 'Upload a Detailed Schedule PDF with readable course and teacher details.'}
+        action={{ to: '/student/schedules', label: 'Back to Schedule Uploads' }} /> : <>
+        <p aria-live="polite">{checked && 'Course check complete. '}{summary.extracted} extracted entries · {summary.verified} verified · {summary.pending} pending
+          {summary.rejected > 0 && <> · {summary.rejected} rejected</>}
           {summary.notChecked > 0 && <> · {summary.notChecked} not checked</>}</p>
+        {summary.notChecked > 0 && <div className="state-message">
+          <p>Your schedule entries are ready to check against the course catalog.</p>
+          <button type="button" className="account-button primary" onClick={() => void checkCourses()} disabled={checking}>
+            {checking ? 'Checking courses…' : 'Check courses'}
+          </button>
+          {checkError && <p role="alert">{checkError}</p>}
+        </div>}
+        {summary.verified > 0 &&
+          <Link className="student-link-button" to="/student/verified-courses">View Verified Courses</Link>}
         <ExtractedEntryCards entries={data.entries} />
       </>}
     </>}

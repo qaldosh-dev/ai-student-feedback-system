@@ -37,6 +37,12 @@ test('one labelled select contains exactly the six approved choices and defaults
   assert.match(html, /value="NAME_ASC" selected=""/);
 });
 
+test('rating sorts explain the minimum for the first group', () => {
+  const hint = 'Teachers with 3 or more published reviews appear first.';
+  for (const sort of ['RATING_ASC', 'RATING_DESC']) assert.ok(render({ sort }).includes(hint));
+  assert.ok(!render({ sort: 'REVIEW_COUNT_DESC' }).includes(hint));
+});
+
 for (const [sort] of options) {
   test(`${sort} change preserves both search values and sends the controlled selection in the existing request`, async () => {
     let selection = 'NAME_ASC'; let searched = false;
@@ -68,11 +74,20 @@ test('API preserves returned order; cards keep all teachers and profile links wi
   assert.match(html, /href="\/teachers\/7"[^>]*>View Profile/);
 });
 
-test('unrated teachers stay visible; no aggregate widgets or review/private fields are rendered', () => {
-  const html = render({ teachers: teachers.map(t => ({ ...t, averageRating: 4.625, publishedReviewCount: 777,
-    authorId: 99999, reviewId: 12345, text: 'Secret review', groupSection: '15-P', moderation: 'NEEDS_CORRECTION' })) });
-  assert.doesNotMatch(html, /4\.625|777|99999|12345|Secret review|15-P|NEEDS_CORRECTION|Based on|★/);
-  assert.match(html, /Zeta Person/); assert.match(html, /Alpha Person/);
+test('cards show published overall rating and review count, with no star when unrated', () => {
+  const html = render({ teachers: [
+    { ...teachers[0], averageRating: 4.49, publishedReviewCount: 23,
+      authorId: 99999, reviewId: 12345, text: 'Secret review', groupSection: '15-P', moderation: 'NEEDS_CORRECTION' },
+    { ...teachers[1], averageRating: null, publishedReviewCount: 0 },
+    { id: 9, name: 'Single Review', department: null, averageRating: 3, publishedReviewCount: 1 },
+    { id: 10, name: 'Mid Review', department: null, averageRating: 3.49, publishedReviewCount: 2 },
+  ] });
+  assert.match(html, /teacher-rating is-high"><strong aria-hidden="true">★ 4\.5<\/strong>.*?>4\.5 out of 5<\/span>.*?>23 reviews<\/span>/);
+  assert.match(html, /teacher-rating is-low"><strong aria-hidden="true">★ 3\.0<\/strong>.*?>1 review<\/span>/);
+  assert.match(html, /teacher-rating is-mid"><strong aria-hidden="true">★ 3\.5<\/strong>/);
+  assert.match(html, /teacher-rating is-unrated">No reviews yet/);
+  assert.equal((html.match(/★/g) ?? []).length, 3);
+  assert.doesNotMatch(html, /Overall rating|0\.0 \/ 5|99999|12345|Secret review|15-P|NEEDS_CORRECTION/);
 });
 
 test('loading and failures hide stale cards while keeping current search and sort; retry remains available', () => {
@@ -108,14 +123,26 @@ test('errors never expose backend response details and retry uses the same sort 
   assert.equal(calls[0], calls[1]);
 });
 
-test('Browse wires independent sort state to teacher fetch/retry with stale-request protection', async () => {
+test('Browse wires independent sort state and keeps settled rows visible during a refresh', async () => {
   const source = await readFile(new URL('../src/pages/BrowsePage.tsx', import.meta.url), 'utf8');
-  assert.match(source, /useState<TeacherSort>\('NAME_ASC'\)/);
-  assert.match(source, /getTeachers\(controller.signal, teacherQuery, courseQuery, teacherSort\)/);
-  assert.match(source, /\[teacherQuery, courseQuery, teacherSort, teacherAttempt\]/);
-  assert.match(source, /sort={teacherSort}/); assert.match(source, /onSortChange={setTeacherSort}/);
-  assert.match(source, /if \(!controller.signal.aborted\) setTeachers\(data\)/);
-  assert.match(source, /return \(\) => controller.abort\(\)/);
-  assert.match(source, /getCourses\(controller.signal, courseQuery, teacherQuery\)/);
-  assert.match(source, /\[courseQuery, teacherQuery, courseAttempt\]/);
+  assert.match(source, /readTeacherSort\(filtersQuery.get\('sort'\)\)/);
+  assert.match(source, /getTeachers\(signal, teacherSearch, courseSearch, teacherSort\)/);
+  assert.match(source, /readCourseSort\(filtersQuery.get\('courseSort'\)\)/);
+  assert.match(source, /getCourses\(signal, courseSearch, teacherSearch, courseSort\)/);
+  assert.match(source, /useCatalogResults\(searchKey, loadTeachers\)/);
+  assert.match(source, /useCatalogResults\(searchKey, loadCourses\)/);
+  assert.match(source, /sort={teacherSort}/); assert.match(source, /onSortChange={value => updateFilter\('sort', value\)}/);
+  assert.match(source, /sort={courseSort}/); assert.match(source, /onSortChange={value => updateFilter\('courseSort', value\)}/);
+  assert.match(source, /loading={rows === null && pending && !scheduleFailed}/);
+  assert.match(source, /display\?\.rows === rows \? display.limit : BATCH_SIZE/);
+  assert.match(source, /const BATCH_SIZE = 24/);
+  assert.match(source, /limit: visibleCount \+ BATCH_SIZE/);
+  assert.match(source, /observer.observe\(end\)/);
+  assert.doesNotMatch(source, /Show more/);
+});
+
+test('a previous empty result is hidden while a new search is in progress', () => {
+  const html = render({ teachers: [], showEmpty: false, resultStatus: 'Searching…' });
+  assert.match(html, /Searching…/);
+  assert.doesNotMatch(html, /No teachers found|Loading teachers/);
 });

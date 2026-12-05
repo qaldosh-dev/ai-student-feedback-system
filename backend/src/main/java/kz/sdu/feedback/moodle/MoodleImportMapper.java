@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -57,7 +58,7 @@ public class MoodleImportMapper {
             var first = group.getFirst();
             var teacher = teachers.get(first.moodleTeacherId());
             var course = courses.get(code(first.courseCode()));
-            String reason = sourceConflict ? "Same source offering key has different course codes"
+            String reason = sourceConflict ? Review.SOURCE_OFFERING_CONFLICT
                     : teacher == null ? "Teacher ID has conflicting displayed names"
                     : course == null ? "Unresolved course-code/name conflict" : null;
             if (reason != null) {
@@ -87,9 +88,24 @@ public class MoodleImportMapper {
     public record CourseCandidate(String code, String name) { }
     public record OfferingCandidate(Long moodleCourseId, TeacherCandidate teacher, CourseCandidate course,
                                     String semester, String section) { }
-    public record Review(MoodleCourseRecord record, String reason) { }
+    public record Review(MoodleCourseRecord record, String reason) {
+        static final String SOURCE_OFFERING_CONFLICT = "Same source offering key has different course codes";
+        boolean hasConflictingSourceKey() { return SOURCE_OFFERING_CONFLICT.equals(reason); }
+    }
     public record Result(List<TeacherCandidate> teachers, List<CourseCandidate> courses,
                          List<OfferingCandidate> offerings, Map<Long, List<MoodleCourseRecord>> teacherConflicts,
                          Map<String, List<MoodleCourseRecord>> courseConflicts, List<Review> reviews,
-                         int repeatedSourceRecords) { }
+                         int repeatedSourceRecords) {
+        Result withoutCourses(Set<String> skippedCodes) {
+            var remainingOfferings = offerings.stream()
+                    .filter(offering -> !skippedCodes.contains(offering.course().code())).toList();
+            var remainingTeachers = remainingOfferings.stream().map(OfferingCandidate::teacher).collect(Collectors.toSet());
+            var remainingCourses = remainingOfferings.stream().map(OfferingCandidate::course).collect(Collectors.toSet());
+            var remainingConflicts = new LinkedHashMap<>(courseConflicts);
+            remainingConflicts.keySet().removeAll(skippedCodes);
+            return new Result(teachers.stream().filter(remainingTeachers::contains).toList(),
+                    courses.stream().filter(remainingCourses::contains).toList(), remainingOfferings,
+                    teacherConflicts, Map.copyOf(remainingConflicts), reviews, repeatedSourceRecords);
+        }
+    }
 }

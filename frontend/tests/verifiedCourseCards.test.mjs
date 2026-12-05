@@ -16,7 +16,8 @@ const source = {
   courseCode: 'ABC 123', courseName: 'Example Subject', teacherName: 'Alex Example',
   groupSection: '01-N', academicTerm: '2026-2027 1 term',
 };
-const render = rows => renderToStaticMarkup(createElement(MemoryRouter, null, createElement(VerifiedCourseCards, { rows })));
+const render = (rows, reviews = [], eligible = rows) =>
+  renderToStaticMarkup(createElement(MemoryRouter, null, createElement(VerifiedCourseCards, { rows, reviews, eligible })));
 const links = html => [...html.matchAll(/href="([^"]*\/student\/reviews\/new\?[^"]+)"/g)].map(match => match[1].replaceAll('&amp;', '&'));
 
 test('every logical card has an accessible direct link using only the existing offering and term query', () => {
@@ -41,7 +42,7 @@ test('multiple sections and three uploads keep one card, one action and source t
   const before = JSON.stringify(rows);
   const html = render(rows);
   assert.equal(links(html).length, 1);
-  assert.match(html, /1 verified courses/);
+  assert.match(html, /1 verified course</);
   assert.match(html, /01-N, 02-P/);
   assert.match(html, /Verified from 3 schedule uploads/);
   assert.equal(JSON.stringify(rows), before);
@@ -49,13 +50,31 @@ test('multiple sections and three uploads keep one card, one action and source t
 
 test('independent semantic action adds no nested interactive card, profile route or review form', () => {
   const html = render([source]);
-  assert.match(html, /class="catalog-card-main"/);
-  assert.match(html, /<a class="leave-review-link"/);
+  assert.ok(html.includes('<span class="course-code">ABC 123</span><h2>Example Subject</h2>'));
+  assert.match(html, /<dl class="verified-course-details">/);
+  assert.ok(html.includes('<dt>Teacher</dt><dd>Alex Example</dd>'));
+  assert.ok(html.includes('<dt>Academic Term</dt><dd>2026-2027 1 term</dd>'));
+  assert.ok(html.includes('<dt>Group / Section</dt><dd>01-N</dd>'));
+  assert.match(html, /<dt>Academic Term<\/dt><dd>2026-2027 1 term<\/dd><\/div><div class="verified-course-source"><dt>Source<\/dt><dd>Verified from 1 schedule upload/);
+  assert.match(html, /<a class="leave-review-link review-action-primary"/);
   assert.doesNotMatch(html, /<button|<form|<textarea|<a[^>]*>[\s\S]*<a|\/teachers\/|\/courses\//);
 });
 
 test('empty verified courses retain empty state without a review shortcut', () => {
   const html = render([]);
   assert.match(html, /No verified courses are available yet/);
+  assert.equal(links(html).length, 0);
+});
+
+test('verified courses resolve review actions by offering and term and respect eligibility', () => {
+  const past = { ...source, academicTerm: '2025-2026 2 term' };
+  const other = { ...source, courseOfferingId: 101 };
+  const html = render([source, past, other], [
+    { ...source, reviewId: 17, status: 'PUBLISHED' },
+    { ...past, reviewId: 18, status: 'NEEDS_CORRECTION' },
+  ], [source, past]);
+  assert.match(html, /\/student\/reviews\/17\/status\?edit=1[^>]*>Edit Review/);
+  assert.match(html, /\/student\/reviews\/18\/status[^>]*>Fix Feedback/);
+  assert.match(html, /Review unavailable/);
   assert.equal(links(html).length, 0);
 });

@@ -73,7 +73,7 @@ test('extra private fields are not rendered and provider prose is HTML escaped',
 test('existing sentiment/topics sections stay independently mounted exactly once', async () => {
   const page = await readFile(new URL('../src/pages/TeacherAnalyticsPage.tsx', import.meta.url), 'utf8');
   for (const component of ['SentimentAnalysis', 'TopicsAnalysis', 'SummaryAnalysis'])
-    assert.equal((page.match(new RegExp(`<${component} key=`, 'g')) ?? []).length, 1);
+    assert.equal((page.match(new RegExp(`<${component} courseId=`, 'g')) ?? []).length, 1);
   const section = await readFile(new URL('../src/components/SummaryAnalysis.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(section, /getTeacherSentiment|getTeacherTopics|retryReviewModeration|recommendation|dangerouslySetInnerHTML/);
 });
@@ -176,7 +176,7 @@ test('valid US31 selection mounts keyed summary; effects reload, cancel stale re
   const page = await readFile(new URL('../src/pages/TeacherAnalyticsPage.tsx', import.meta.url), 'utf8');
   const section = await readFile(new URL('../src/components/SummaryAnalysis.tsx', import.meta.url), 'utf8');
   assert.match(page, /if \(loading \|\| error \|\| data\?\.selectedCourseId == null \|\| data.selectedAcademicTerm == null\) return null/);
-  assert.match(page, /<SummaryAnalysis key=\{`\$\{data.selectedCourseId\}:\$\{data.selectedAcademicTerm\}`\}/);
+  assert.match(page, /className="teacher-analytics-report" key=\{JSON.stringify\(\[data.selectedCourseId, data.selectedAcademicTerm\]\)\}/);
   assert.match(page, /courseId=\{data.selectedCourseId\} term=\{data.selectedAcademicTerm\}/);
   assert.match(section, /getTeacherSummary\(courseId, term, controller.signal\)/);
   assert.match(section, /\[courseId, term, attempt, expireSession, onPrivacyProtected\]/);

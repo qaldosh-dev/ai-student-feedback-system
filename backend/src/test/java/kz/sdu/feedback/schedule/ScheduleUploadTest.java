@@ -104,7 +104,8 @@ class ScheduleUploadTest {
                         ? new String[]{"STUDENT", "TEACHER"} : new String[]{"STUDENT"})).with(csrf().asHeader()))
                 .andExpect(status().isCreated()).andReturn();
         var body = json.readTree(result.getResponse().getContentAsString());
-        assertEquals(Set.of("id", "originalFilename", "uploadedAt", "status", "validationMessage", "validatedAt", "extraction"), body.propertyNames());
+        assertEquals(Set.of("id", "originalFilename", "uploadedAt", "status", "validationMessage", "validatedAt", "extraction", "duplicate"), body.propertyNames());
+        assertFalse(body.get("duplicate").asBoolean());
         assertEquals(1, body.get("extraction").get("extractedCount").asInt());
         assertEquals("VALID", body.get("status").asString());
         assertTrue(body.get("validationMessage").isNull());
@@ -120,6 +121,74 @@ class ScheduleUploadTest {
         assertEquals(saved.getId(), entry.getScheduleUpload().getId());
         assertEquals("Morgan Rivera", entry.getTeacherName());
         mvc.perform(get("/schedule-uploads/" + saved.getStorageKey())).andExpect(status().isNotFound());
+    }
+
+    @Test void renamedExactCopyReturnsExistingUploadWithoutNewValidationOrFile() throws Exception {
+        var first = service.upload("student@feedback.test", pdf("Schedule.pdf"));
+        clearInvocations(validator);
+        mvc.perform(multipart("/api/student/schedule-uploads").file(pdf("Renamed.pdf"))
+                        .with(user("student@feedback.test").roles("STUDENT")).with(csrf().asHeader()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.duplicate").value(true))
+                .andExpect(jsonPath("$.id").value(first.id().intValue()))
+                .andExpect(jsonPath("$.originalFilename").value("Schedule.pdf"))
+                .andExpect(jsonPath("$.contentSha256").doesNotExist());
+        verifyNoInteractions(validator);
+        assertEquals(1, uploads.count());
+        assertEquals(1, extracted.count());
+        try (var files = Files.list(directory)) { assertEquals(1, files.count()); }
+    }
+
+    @Test void differentBytesWithSameNameAndSameBytesForAnotherStudentAreNewUploads() throws Exception {
+        var first = service.upload("student@feedback.test", pdf("Schedule.pdf"));
+        var changed = service.upload("student@feedback.test", new MockMultipartFile("file", "Schedule.pdf", "application/pdf",
+                SchedulePdfFixtures.pdf("Schedule\n2042-2043 1 term\nDay/Hour\nQRS 456 Another Course [21-X] Morgan Rivera:")));
+        var other = service.upload("both@feedback.test", pdf("Schedule.pdf"));
+        assertFalse(changed.duplicate());
+        assertFalse(other.duplicate());
+        assertNotEquals(first.id(), changed.id());
+        assertNotEquals(first.id(), other.id());
+        assertEquals(3, uploads.count());
+    }
+
+    @Test void olderValidUploadIsRecognizedWithoutDeletingItsStoredFile() throws Exception {
+        var owner = users.findByEmail("student@feedback.test").orElseThrow();
+        var key = java.util.UUID.randomUUID() + ".pdf";
+        Files.write(directory.resolve(key), scheduleBytes);
+        var legacy = new ScheduleUpload(owner, "Old.pdf", key);
+        legacy.finishValidation(null);
+        var existing = uploads.saveAndFlush(legacy);
+
+        var response = service.upload("student@feedback.test", pdf("Renamed.pdf"));
+        assertTrue(response.duplicate());
+        assertEquals(existing.getId(), response.id());
+        assertTrue(uploads.findFirstByUserIdAndStatusAndContentSha256OrderByUploadedAtDescIdDesc(owner.getId(),
+                ScheduleUpload.Status.VALID, new ScheduleFileStorage(directory.toString(), DataSize.ofMegabytes(10))
+                        .storedHash(key).orElseThrow()).isPresent());
+        assertEquals(1, uploads.count());
+        assertArrayEquals(scheduleBytes, Files.readAllBytes(directory.resolve(key)));
+    }
+
+    @Test void transientValidationFailureDoesNotPreventRetryingTheSameFile() {
+        doThrow(new IllegalStateException("Test failure")).doCallRealMethod().when(validator).validate(any());
+        assertEquals(ScheduleUpload.Status.UPLOADED, service.upload("student@feedback.test", pdf("Schedule.pdf")).status());
+        var retry = service.upload("student@feedback.test", pdf("Schedule.pdf"));
+        assertEquals(ScheduleUpload.Status.VALID, retry.status());
+        assertFalse(retry.duplicate());
+    }
+
+    @Test void concurrentCopiesForOneStudentCreateOnlyOneUpload() throws Exception {
+        var start = new java.util.concurrent.CountDownLatch(1);
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> { start.await(); return service.upload("student@feedback.test", pdf("A.pdf")); });
+            var second = executor.submit(() -> { start.await(); return service.upload("student@feedback.test", pdf("B.pdf")); });
+            start.countDown();
+            var a = first.get(15, java.util.concurrent.TimeUnit.SECONDS);
+            var b = second.get(15, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(a.id(), b.id());
+            assertNotEquals(a.duplicate(), b.duplicate());
+        }
+        assertEquals(1, uploads.count());
+        try (var files = Files.list(directory)) { assertEquals(1, files.count()); }
     }
 
     @ParameterizedTest @ValueSource(strings = {"userId", "email", "studentId", "status", "validationReason", "validationMessage", "storageKey", "storagePath"})

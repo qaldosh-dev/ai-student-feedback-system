@@ -3,7 +3,14 @@ package kz.sdu.feedback.review.sentiment;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import java.util.*;
+import java.time.Instant;
+import java.util.function.Supplier;
 import kz.sdu.feedback.gemini.GeminiTransport;
+import kz.sdu.feedback.review.dto.TeacherAnalyticsResponse.CourseOption;
+import kz.sdu.feedback.review.dto.TeacherSentimentResponse;
+import kz.sdu.feedback.review.service.SentimentAnalysisService;
+import kz.sdu.feedback.review.service.TeacherAnalysisSnapshots;
+import kz.sdu.feedback.review.service.TeacherAnalyticsService;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -27,10 +34,16 @@ class SentimentChunkingTest {
         assertEquals(texts,seen); assertEquals(100,result.size());
         for(int i=0;i<result.size();i++) assertEquals(i%2==0 ? SentimentProvider.Sentiment.POSITIVE : SentimentProvider.Sentiment.NEGATIVE,result.get(i));
         verify(transport,atLeast(2)).generate(anyString()); verify(transport,never()).close();
-        var analytics = mock(kz.sdu.feedback.review.service.TeacherAnalyticsService.class);
-        when(analytics.sentimentInput("teacher", 1L, "term")).thenReturn(new kz.sdu.feedback.review.service.TeacherAnalyticsService.SentimentInput(
-                new kz.sdu.feedback.review.dto.TeacherAnalyticsResponse.CourseOption(1L,"ABC","Course",List.of("term")),"term",texts));
-        var aggregate = new kz.sdu.feedback.review.service.SentimentAnalysisService(analytics,new GeminiSentimentProvider(transport)).analyze("teacher",1L,"term");
+        var analytics = mock(TeacherAnalyticsService.class);
+        var snapshots = mock(TeacherAnalysisSnapshots.class);
+        when(snapshots.getOrGenerate(any(), eq(TeacherSentimentResponse.class), any()))
+                .thenAnswer(call -> call.<Supplier<TeacherSentimentResponse>>getArgument(2).get());
+        var reviews = java.util.stream.IntStream.range(0, texts.size())
+                .mapToObj(index -> new TeacherAnalyticsService.AnalysisReview(index + 1L, 4, texts.get(index), Instant.EPOCH)).toList();
+        when(analytics.sentimentInput("teacher", 1L, "term")).thenReturn(new TeacherAnalyticsService.SentimentInput(
+                1L, new CourseOption(1L, "ABC", "Course", List.of("term")), "term", reviews));
+        var aggregate = new SentimentAnalysisService(analytics, new GeminiSentimentProvider(transport), snapshots)
+                .analyze("teacher", 1L, "term");
         assertEquals(100,aggregate.analyzedReviewCount()); assertEquals(50,aggregate.positiveCount()); assertEquals(50,aggregate.negativeCount());
         assertEquals(50,aggregate.positivePercentage()); assertEquals(50,aggregate.negativePercentage());
         assertEquals("MIXED",aggregate.overallSentiment().name());

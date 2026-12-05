@@ -137,6 +137,7 @@ class SummaryAnalysisTest {
 
     @Test void nullAndFailedProviderNeverFallBackOrCacheAndRetryCanRecover() throws Exception {
         request(own.getId(), TERM);
+        save(offering, TERM, "New published feedback", ReviewStatus.PUBLISHED);
         when(summary.summarize(anyList())).thenThrow(new IllegalStateException("SECRET_KEY Private feedback"));
         assertUnavailable(request(own.getId(), TERM));
         reset(summary);

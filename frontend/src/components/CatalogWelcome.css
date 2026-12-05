@@ -1,0 +1,151 @@
+.catalog-welcome {
+  margin-block: clamp(20px, 4vw, 46px) 36px;
+}
+
+.catalog-welcome-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(20px, 4vw, 44px);
+  padding: clamp(24px, 4vw, 48px);
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  background: linear-gradient(125deg, var(--surface) 30%, var(--accent-surface));
+  box-shadow: var(--card-shadow);
+}
+
+.catalog-welcome-copy h1 {
+  font-size: clamp(32px, 4.5vw, 57px);
+  line-height: 1.07;
+  letter-spacing: -.05em;
+  text-wrap: balance;
+}
+
+.catalog-welcome-copy h1 span {
+  color: var(--primary);
+}
+
+.catalog-welcome-copy p {
+  max-width: 47ch;
+  margin-top: 18px;
+  color: var(--text-muted);
+  font-size: clamp(15px, 1.6vw, 17px);
+  line-height: 1.65;
+}
+
+.catalog-welcome-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 24px;
+}
+
+.catalog-welcome-actions a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 10px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.catalog-welcome-actions a:hover {
+  border-color: var(--focus);
+  background: var(--hover);
+}
+
+.catalog-welcome-actions .catalog-welcome-register {
+  border-color: transparent;
+  background: var(--primary-bg);
+  color: var(--on-primary);
+}
+
+.catalog-welcome-actions .catalog-welcome-register:hover {
+  background: color-mix(in srgb, var(--primary-bg), var(--text) 14%);
+}
+
+.catalog-welcome-art {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, var(--surface), transparent 70%);
+}
+
+.catalog-welcome-art img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1.4;
+  object-fit: contain;
+}
+
+.catalog-welcome-guide {
+  margin-top: 28px;
+}
+
+.catalog-welcome-guide h2 {
+  margin-bottom: 12px;
+  font-size: clamp(20px, 3vw, 25px);
+  letter-spacing: -.02em;
+}
+
+.catalog-welcome-guide ol {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+}
+
+.catalog-welcome-guide li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
+}
+
+.catalog-welcome-step {
+  display: grid;
+  flex: 0 0 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--accent-surface);
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.catalog-welcome-guide h3 {
+  font-size: 15px;
+}
+
+.catalog-welcome-guide p {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+@media (max-width: 760px) {
+  .catalog-welcome-hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .catalog-welcome-art img {
+    max-width: 360px;
+    max-height: 220px;
+  }
+
+  .catalog-welcome-guide ol {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

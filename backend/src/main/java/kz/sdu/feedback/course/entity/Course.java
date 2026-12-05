@@ -32,4 +32,5 @@ public class Course {
     public Long getId() { return id; }
     public String getCode() { return code; }
     public String getName() { return name; }
+    public void updateDisplayName(String name) { this.name = name; }
 }

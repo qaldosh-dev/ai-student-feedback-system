@@ -29,6 +29,8 @@ test('history renders teacher/course, separate terms, one decimal means and matc
   assert.equal((html.match(/<li /g) ?? []).length, 4);
   assert.match(html, /href="\/teachers\/7"/); assert.match(html, /href="\/courses\/10"/);
   assert.match(html, /href="\/teachers\/7\/courses\/10\/feedback"/);
+  assert.equal((html.match(/class="state-message public-feedback-context-link"/g) ?? []).length, 2);
+  assert.match(html, /aria-label="Average rating: 4\.3 out of 5"/);
 });
 test('multiple source offerings in the same term remain visibly separate', () => {
   const html = render();
@@ -88,7 +90,7 @@ test('direct load and refresh independently fetch exact pair, without extra filt
 test('US10 Previous Ratings link carries only teacher/course identity', () => {
   const html = routed(createElement(PublicFeedbackContent, { data: { ...data, courseOfferingId: 100, academicTerm: 'Fall 2026',
     availableTargets: [{ courseOfferingId: 100, academicTerm: 'Fall 2026' }], feedback: [] }, loading: false, error: '', onRetry() {} }));
-  assert.match(html, /href="\/teachers\/7\/courses\/10\/ratings\/history"[^>]*>Previous Ratings/);
+  assert.match(html, /class="student-link-button public-feedback-primary" href="\/teachers\/7\/courses\/10\/ratings\/history"[^>]*>[\s\S]*?Previous Ratings<\/a>/);
 });
 test('404 is neutral; errors do not expose backend details; invalid IDs are never fetched', async () => {
   globalThis.fetch = async () => ({ ok: false, status: 404 });

@@ -1,11 +1,14 @@
-import EmptyState from '../components/EmptyState';
 import LoadingState from '../components/LoadingState';
+import teacherFeedbackIllustration from '../assets/teacher-feedback-empty.webp';
+import PublishedReviewCard from '../components/PublishedReviewCard';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { AccountSessionExpired } from '../api/auth';
 import { getTeacherFeedback } from '../api/teacherFeedback';
 import type { TeacherFeedbackGroup } from '../api/teacherFeedback';
 import { useAuth } from '../auth/AuthContext';
+
+const REVIEW_BATCH = 5;
 
 export default function TeacherFeedbackPage() {
   const { currentUser } = useAuth();
@@ -33,8 +36,8 @@ function TeacherFeedback() {
     return () => controller.abort();
   }, [attempt, expireSession]);
 
-  return <main id="main" className="container role-area">
-    <Link to="/teacher">Back to Teacher Area</Link>
+  return <main id="main" className="container role-area teacher-feedback-page">
+    <Link className="student-back-link" to="/teacher"><span aria-hidden="true">←</span> Back to Teacher Area</Link>
     <h1>Course Feedback</h1>
     <TeacherFeedbackContent groups={groups} loading={loading} error={error}
       onRefresh={() => { setLoading(true); setGroups([]); setAttempt(value => value + 1); }} />
@@ -44,26 +47,72 @@ function TeacherFeedback() {
 export function TeacherFeedbackContent({ groups, loading, error, onRefresh }: {
   groups: TeacherFeedbackGroup[]; loading: boolean; error: string; onRefresh: () => void;
 }) {
+  const [selection, setSelection] = useState({ courseCode: '', term: '' });
   if (loading) return <LoadingState label="Loading course feedback…" />;
   if (error) return <div className="state-message error-message" role="alert">
     <p>{error}</p><button type="button" onClick={onRefresh}>Retry</button>
   </div>;
+  if (groups.length === 0) return <section className="state-message empty-state illustrated-empty-state teacher-feedback-empty" aria-labelledby="teacher-feedback-empty-title">
+    <img className="empty-state-illustration" src={teacherFeedbackIllustration} alt="" width={320} height={180} />
+    <h2 id="teacher-feedback-empty-title">No published feedback yet</h2>
+    <p>Student feedback for your courses will appear here after publication.</p>
+    <button className="account-button teacher-feedback-refresh" type="button" onClick={onRefresh}>
+      <span aria-hidden="true">↻</span> Refresh feedback
+    </button>
+  </section>;
+  const courses = new Map(groups.map(group => [group.courseCode, group.courseName]));
+  const courseCode = courses.has(selection.courseCode) ? selection.courseCode : groups[0].courseCode;
+  const courseGroups = groups.filter(group => group.courseCode === courseCode);
+  const terms = [...new Set(courseGroups.map(group => group.academicTerm))];
+  const term = terms.includes(selection.term) ? selection.term : terms[0];
   return <>
-    <button type="button" onClick={onRefresh}>Refresh feedback</button>
-    {groups.length === 0 ? <EmptyState title="No published feedback yet." description="Published student feedback will appear here." /> :
-      <ul className="schedule-list">
-        {groups.map(group => <li key={JSON.stringify([group.courseOfferingId, group.academicTerm])} className="state-message schedule-card">
-          <h2>{group.courseCode} — {group.courseName}</h2>
-          <p><strong>Academic Term:</strong> {group.academicTerm}</p>
-          <h3>Published Feedback</h3>
-          <ul className="schedule-list">
-            {group.feedback.map((feedback, index) => <li key={index} className="course-card">
-              <p><strong>Rating:</strong> {feedback.rating} / 5</p>
-              <p className="review-text">{feedback.text}</p>
-              <p><strong>Published:</strong> {new Date(feedback.publishedAt).toLocaleString()}</p>
-            </li>)}
-          </ul>
-        </li>)}
-      </ul>}
+    <button className="account-button teacher-feedback-refresh teacher-feedback-toolbar" type="button" onClick={onRefresh}>
+      <span aria-hidden="true">↻</span> Refresh feedback
+    </button>
+    <div className="catalog-filter-bar teacher-analytics-filters" role="group" aria-label="Course feedback selection">
+      <div className="catalog-filter-fields">
+        <div className="catalog-filter-field catalog-filter-sort">
+          <label htmlFor="feedback-course">Course</label>
+          <select id="feedback-course" value={courseCode}
+            onChange={event => setSelection({ courseCode: event.target.value, term: '' })}>
+            {[...courses].map(([code, name]) => <option key={code} value={code}>{code} — {name}</option>)}
+          </select>
+        </div>
+        <div className="catalog-filter-field catalog-filter-sort">
+          <label htmlFor="feedback-term">Academic term</label>
+          <select id="feedback-term" value={term}
+            onChange={event => setSelection({ courseCode, term: event.target.value })}>
+            {terms.map(option => <option key={option} value={option}>{option}</option>)}
+          </select>
+        </div>
+      </div>
+    </div>
+    <ul className="schedule-list teacher-feedback-groups">
+      {courseGroups.filter(group => group.academicTerm === term).map(group =>
+        <FeedbackGroup key={JSON.stringify([group.courseOfferingId, group.academicTerm])} group={group} />)}
+    </ul>
   </>;
+}
+
+function FeedbackGroup({ group }: { group: TeacherFeedbackGroup }) {
+  const [visible, setVisible] = useState(REVIEW_BATCH);
+  const count = group.feedback.length;
+  return <li className="teacher-feedback-group">
+    <header className="teacher-feedback-course">
+      <div className="teacher-feedback-course-main">
+        <h2><span className="course-code">{group.courseCode}</span>{group.courseName}</h2>
+        <p><strong>Academic term:</strong> {group.academicTerm}</p>
+      </div>
+      <span className="teacher-feedback-count">{count} published {count === 1 ? 'review' : 'reviews'}</span>
+    </header>
+    <ul className="schedule-list">
+      {group.feedback.slice(0, visible).map((feedback, index) => <PublishedReviewCard key={index} {...feedback} />)}
+    </ul>
+    {visible < count && <div className="teacher-feedback-more">
+      <p role="status">Showing {visible} of {count} reviews</p>
+      <button className="account-button" type="button" onClick={() => setVisible(value => value + REVIEW_BATCH)}>
+        Show more reviews
+      </button>
+    </div>}
+  </li>;
 }

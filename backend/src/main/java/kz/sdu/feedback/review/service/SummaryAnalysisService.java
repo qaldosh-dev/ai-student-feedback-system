@@ -12,10 +12,12 @@ public class SummaryAnalysisService {
     private static final Logger log = LoggerFactory.getLogger(SummaryAnalysisService.class);
     private final TeacherAnalyticsService analytics;
     private final SummaryProvider provider;
+    private final TeacherAnalysisSnapshots snapshots;
 
-    public SummaryAnalysisService(TeacherAnalyticsService analytics, SummaryProvider provider) {
+    public SummaryAnalysisService(TeacherAnalyticsService analytics, SummaryProvider provider, TeacherAnalysisSnapshots snapshots) {
         this.analytics = analytics;
         this.provider = provider;
+        this.snapshots = snapshots;
     }
 
     public TeacherSummaryResponse analyze(String email, Long courseId, String term) {
@@ -27,13 +29,15 @@ public class SummaryAnalysisService {
             return new TeacherSummaryResponse(course.courseId(), course.courseCode(), course.courseName(), input.term(),
                     Status.PRIVACY_PROTECTED, null, null, false, false, false);
         try {
-            var result = provider.summarize(input.texts());
-            if (result == null) throw new IllegalArgumentException();
-            return new TeacherSummaryResponse(course.courseId(), course.courseCode(), course.courseName(), input.term(),
-                    Status.AVAILABLE, input.texts().size(), result.summary(), true, true, true);
+            return snapshots.getOrGenerate(input, TeacherSummaryResponse.class, () -> {
+                var result = provider.summarize(input.texts());
+                if (result == null) throw new IllegalArgumentException();
+                return new TeacherSummaryResponse(course.courseId(), course.courseCode(), course.courseName(), input.term(),
+                        Status.AVAILABLE, input.reviews().size(), result.summary(), true, true, true);
+            });
         } catch (RuntimeException failure) {
             // Exception messages and stacks can contain feedback, credentials or provider output.
-            log.warn("AI summary unavailable: itemCount={}; see provider diagnostic if available.", input.texts().size());
+            log.warn("AI summary unavailable: itemCount={}; see provider diagnostic if available.", input.reviews().size());
             return new TeacherSummaryResponse(course.courseId(), course.courseCode(), course.courseName(), input.term(),
                     Status.UNAVAILABLE, null, null, false, true, true);
         }

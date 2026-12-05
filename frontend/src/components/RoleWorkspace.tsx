@@ -1,6 +1,7 @@
 import { Link, Outlet, useLocation } from 'react-router';
 import type { UserRole } from '../api/auth';
 import { useAuth } from '../auth/AuthContext';
+import { AdminCatalogStatus } from './AdminCatalogStatus';
 
 const workspaces = {
   STUDENT: {
@@ -66,7 +67,9 @@ export default function RoleWorkspace({ role }: { role: UserRole }) {
         <summary>{title} menu</summary>
         <WorkspaceNavigation role={role} pathname={pathname} />
       </details>
-      <div className="workspace-content"><Outlet /></div>
+      <div className="workspace-content">{role === 'ADMIN'
+        ? <AdminCatalogStatus key={currentUser.id}><Outlet /></AdminCatalogStatus>
+        : <Outlet />}</div>
     </div>
   </div>;
 }

@@ -1,27 +1,35 @@
 package kz.sdu.feedback.moodle;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.Mockito.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import java.io.IOException;
 import java.net.http.HttpConnectTimeoutException;
 import java.util.List;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.UUID;
 import kz.sdu.feedback.FeedbackApplication;
 import kz.sdu.feedback.course.entity.Course;
 import kz.sdu.feedback.course.repository.CourseRepository;
 import kz.sdu.feedback.teacher.repository.TeacherRepository;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
+import kz.sdu.feedback.offering.repository.CourseOfferingRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.test.web.servlet.ResultActions;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest(classes = FeedbackApplication.class, properties = {
@@ -35,6 +43,15 @@ class AdminCatalogHttpTest {
     @Autowired TeacherRepository teachers;
     @Autowired CourseRepository courses;
     @MockitoBean AdminCatalogSource source;
+    @Autowired MoodleCatalogJobs jobs;
+    @Autowired CourseOfferingRepository offerings;
+
+    @BeforeEach void cleanCatalog() {
+        jobs.deleteAll();
+        offerings.deleteAll();
+        courses.deleteAll();
+        teachers.deleteAll();
+    }
     private static final String CHECK = "/api/admin/catalog/preview?from=CACHE";
     private static final String APPLY = "/api/admin/catalog/apply/";
     private static final String SKIP = "/api/admin/catalog/skip-conflicts/";
@@ -47,11 +64,15 @@ class AdminCatalogHttpTest {
             }
             mvc.perform(post(path).with(user("admin").roles("ADMIN"))).andExpect(status().isForbidden());
         }
+        for (String path : List.of("/api/admin/catalog/state", "/api/admin/catalog/history",
+                "/api/admin/catalog/preview/" + UUID.randomUUID())) {
+            mvc.perform(get(path)).andExpect(status().isUnauthorized());
+            mvc.perform(get(path).with(user("student").roles("STUDENT"))).andExpect(status().isForbidden());
+        }
         verifyNoInteractions(source);
     }
 
     @Test
-    @Transactional
     void skipsSourceAndDatabaseCourseConflictsWithoutLoadingAgainAndAppliesOnlyRemainingOfferings() throws Exception {
         courses.saveAndFlush(new Course("SDS 204", "Statistics"));
         long beforeTeachers = teachers.count();
@@ -65,7 +86,7 @@ class AdminCatalogHttpTest {
                 null, 1, 4, 0, candidates));
         var session = new MockHttpSession();
         var admin = user("admin").roles("ADMIN");
-        var original = mvc.perform(post(CHECK).session(session).with(admin).with(csrf()))
+        var original = check(CHECK, "admin")
                 .andExpect(status().isOk()).andExpect(jsonPath("$.changes.conflictingCourseCodes.length()").value(2))
                 .andReturn();
         String originalId = json.readTree(original.getResponse().getContentAsString()).get("id").asString();
@@ -96,39 +117,100 @@ class AdminCatalogHttpTest {
         return new MoodleCourseRecord("Teacher " + teacher, code, name, "Fall 2026", offering, 0, code + " " + name, teacher);
     }
 
-    @Test void appliesOnlySessionOwnedPreviewOnceAndFreshPreviewIsIdempotent() throws Exception {
+    @Test void restoresAnOldPreviewInAnotherSessionAndAppliesItOnlyOnce() throws Exception {
         var candidates = new MoodleImportMapper().map(List.of(new MoodleCourseRecord(
                 "Teacher", "CSS 101", "Example", "Fall 2026", 10L, 0, "CSS 101 Example", 1L)));
         when(source.load(AdminCatalogSource.Source.CACHE)).thenReturn(new AdminCatalogSource.Snapshot(
                 "2026-09-01T00:00:00Z", 1, 2, 1, candidates));
         var session = new MockHttpSession();
-        var result = mvc.perform(post(CHECK).session(session).with(user("admin").roles("ADMIN")).with(csrf()))
+        var result = check(CHECK, "admin")
                 .andExpect(status().isOk()).andExpect(jsonPath("$.skippedCards").value(1))
                 .andExpect(jsonPath("$.changes.summary.teachersCreated").value(1)).andReturn();
         assertEquals(0, teachers.count());
-        String path = APPLY + json.readTree(result.getResponse().getContentAsString()).get("id").asString();
+        String previewId = json.readTree(result.getResponse().getContentAsString()).get("id").asString();
+        String path = APPLY + previewId;
+        var job = jobs.findFirstByOrderByStartedAtDesc().orElseThrow();
+        job.startedAt = Instant.now().minus(3, ChronoUnit.DAYS);
+        job.finishedAt = job.startedAt.plusSeconds(5);
+        jobs.saveAndFlush(job);
+        mvc.perform(get("/api/admin/catalog/preview/" + previewId).with(user("other").roles("ADMIN")))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/api/admin/catalog/preview/" + previewId).with(user("admin").roles("ADMIN")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(previewId));
         mvc.perform(post(path).with(user("other").roles("ADMIN")).with(csrf())).andExpect(status().isConflict());
         mvc.perform(post(path).session(session).with(user("other").roles("ADMIN")).with(csrf())).andExpect(status().isConflict());
         mvc.perform(post(path).session(session).with(user("admin").roles("ADMIN")).with(csrf()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.summary.offeringsCreated").value(1));
         mvc.perform(post(path).session(session).with(user("admin").roles("ADMIN")).with(csrf()))
                 .andExpect(status().isConflict());
-        mvc.perform(post(CHECK).session(session).with(user("admin").roles("ADMIN")).with(csrf()))
+        mvc.perform(get("/api/admin/catalog/history").with(user("admin").roles("ADMIN")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("APPLIED"))
+                .andExpect(jsonPath("$[0].summary.offeringsCreated").value(1));
+        check(CHECK, "admin")
                 .andExpect(jsonPath("$.changes.summary.offeringsCreated").value(0));
     }
 
     @Test void failedSourceDoesNotCreateUsablePreviewOrExposeFilesystemDetails() throws Exception {
         when(source.load(AdminCatalogSource.Source.CACHE)).thenThrow(new IOException("private-path"));
-        mvc.perform(post(CHECK).with(user("admin").roles("ADMIN")).with(csrf()))
-                .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.message").value(
-                        org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("private-path"))));
+        start(CHECK, "admin");
+        assertFalse(awaitStatus("FAILED").get("message").asString().contains("private-path"));
     }
 
     @Test void liveConnectionTimeoutHasItsOwnMessage() throws Exception {
         when(source.load(AdminCatalogSource.Source.LIVE)).thenThrow(
                 new IOException("Moodle page 0 failed", new HttpConnectTimeoutException("connect timed out")));
-        mvc.perform(post("/api/admin/catalog/preview?from=LIVE").with(user("admin").roles("ADMIN")).with(csrf()))
-                .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.message").value(
-                        "The connection to public SDU Moodle timed out. Try again when the site is reachable."));
+        start("/api/admin/catalog/preview?from=LIVE", "admin");
+        assertEquals("The connection to public SDU Moodle timed out. Try again when the site is reachable.",
+                awaitStatus("FAILED").get("message").asString());
+    }
+
+    @Test void runningCheckIsVisibleAndASecondCheckOnlyLeavesTheOldPreviewInHistory() throws Exception {
+        var release = new CountDownLatch(1);
+        var candidates = new MoodleImportMapper().map(List.of(record(210, 1, "CSS 777", "Sample")));
+        when(source.load(AdminCatalogSource.Source.CACHE)).thenAnswer(call -> {
+            if (!release.await(5, TimeUnit.SECONDS)) throw new IOException("fixture was not released");
+            return new AdminCatalogSource.Snapshot(null, 1, 1, 0, candidates);
+        });
+        start(CHECK, "admin");
+        try {
+            state().andExpect(jsonPath("$.status").value("RUNNING"));
+            mvc.perform(post(CHECK).with(user("other").roles("ADMIN")).with(csrf()))
+                    .andExpect(status().isConflict());
+        } finally {
+            release.countDown();
+        }
+        String previous = awaitStatus("READY").get("previewId").asString();
+        check(CHECK, "admin").andExpect(status().isOk());
+        mvc.perform(post(APPLY + previous).with(user("admin").roles("ADMIN")).with(csrf()))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/api/admin/catalog/history").with(user("admin").roles("ADMIN")))
+                .andExpect(jsonPath("$[0].status").value("SUPERSEDED"));
+        assertEquals(0, teachers.count());
+    }
+
+    private void start(String path, String owner) throws Exception {
+        mvc.perform(post(path).with(user(owner).roles("ADMIN")).with(csrf()))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.status").value("RUNNING"));
+    }
+
+    private ResultActions check(String path, String owner) throws Exception {
+        start(path, owner);
+        String id = awaitStatus("READY").get("previewId").asString();
+        return mvc.perform(get("/api/admin/catalog/preview/" + id).with(user(owner).roles("ADMIN")));
+    }
+
+    private ResultActions state() throws Exception {
+        return mvc.perform(get("/api/admin/catalog/state").with(user("admin").roles("ADMIN"))).andExpect(status().isOk());
+    }
+
+    private JsonNode awaitStatus(String expected) throws Exception {
+        var deadline = Instant.now().plusSeconds(10);
+        JsonNode current;
+        do {
+            current = json.readTree(state().andReturn().getResponse().getContentAsString());
+            if (expected.equals(current.get("status").asString())) return current;
+            Thread.sleep(20);
+        } while (Instant.now().isBefore(deadline));
+        throw new AssertionError("Expected " + expected + " but got " + current);
     }
 }

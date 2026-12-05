@@ -103,3 +103,21 @@
   .admin-stats > div { padding: 8px; }
   .admin-page-heading { gap: 12px; }
 }
+.admin-catalog-status:empty { display: none; }
+.admin-catalog-status { display: flex; justify-content: flex-end; margin-bottom: 0.75rem; }
+.admin-catalog-status a {
+  display: inline-flex; align-items: center; gap: 0.55rem; padding: 0.45rem 0.8rem;
+  background: var(--surface); color: var(--primary);
+  border: 1px solid currentColor; border-radius: 0.65rem; font-size: 0.85rem; font-weight: 650;
+}
+.admin-catalog-status a[data-status="FAILED"] { color: var(--danger); }
+.admin-catalog-spinner {
+  width: 0.8rem; height: 0.8rem; border: 2px solid currentColor; border-right-color: transparent;
+  border-radius: 50%; animation: admin-catalog-spin 0.8s linear infinite;
+}
+@keyframes admin-catalog-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .admin-catalog-spinner { animation: none; } }
+.admin-catalog-history { display: grid; gap: 0.75rem; }
+.admin-catalog-history ul { margin: 0; padding: 0; list-style: none; }
+.admin-catalog-history li { padding: 0.75rem 0; border-top: 1px solid var(--border); }
+.admin-catalog-history li p { margin: 0.2rem 0 0; }

@@ -1,11 +1,16 @@
-import { useState } from 'react';
-import { AccountSessionExpired, csrfHeaders } from '../api/auth';
+import { useEffect, useState } from 'react';
+import { AccountSessionExpired } from '../api/auth';
 import { useAuth } from '../auth/AuthContext';
 import AdminPage from '../components/AdminPage';
+import { catalogRequest, useCatalogStatus } from '../components/AdminCatalogStatus';
+import type { Source } from '../components/AdminCatalogStatus';
 
-type Source = 'LIVE' | 'CACHE';
+interface CatalogSummary {
+  teachersCreated: number; coursesCreated: number; offeringsCreated: number;
+  teachersReused: number; coursesReused: number; offeringsReused: number; conflicts: string[];
+}
 interface Changes {
-  summary: { teachersReused: number; coursesReused: number; offeringsReused: number; conflicts: string[] };
+  summary: CatalogSummary;
   teachers: string[];
   courses: string[];
   offerings: string[];
@@ -17,18 +22,9 @@ interface Preview {
   skippedCards: number; excludedRelationships: number; skippedCourseCodes: string[]; changes: Changes;
 }
 
-async function post<T>(path: string): Promise<T> {
-  const response = await fetch('/api/admin/catalog/' + path, {
-    method: 'POST', credentials: 'same-origin', headers: await csrfHeaders(), signal: AbortSignal.timeout(10 * 60_000),
-  });
-  if (response.status === 401) throw new AccountSessionExpired();
-  if (!response.ok) {
-    const error = await response.json().catch(() => null);
-    throw new Error(response.status < 500 || response.status === 503
-      ? error?.message || 'Could not complete this request. Check for updates again.'
-      : 'Could not complete this request. Check for updates again.');
-  }
-  return response.json();
+interface HistoryEntry {
+  id: string; source: Source; status: 'APPLIED' | 'SUPERSEDED' | 'FAILED';
+  startedAt: string; finishedAt: string; summary: CatalogSummary | null; message: string | null;
 }
 
 function Additions({ title, items }: { title: string; items: string[] }) {
@@ -75,55 +71,98 @@ export function CatalogResult({ preview, applied, busy, onApply, onSkip }: {
 
 export default function AdminCatalogPage() {
   const { expireSession } = useAuth();
-  const [source, setSource] = useState<Source>('LIVE');
+  const { state, refresh, accept } = useCatalogStatus();
+  const [selectedSource, setSelectedSource] = useState<Source | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [history, setHistory] = useState<HistoryEntry[] | null>(null);
   const [busy, setBusy] = useState('');
-  const [applied, setApplied] = useState(false);
   const [error, setError] = useState('');
+  const [historyError, setHistoryError] = useState('');
+  const source = selectedSource ?? state?.source ?? 'LIVE';
+  const previewId = state?.previewId;
+  const running = state?.status === 'RUNNING';
+  const applied = state?.status === 'APPLIED';
+  const currentPreview = preview?.id === previewId ? preview : null;
+
+  useEffect(() => {
+    if (!previewId) return;
+    let cancelled = false;
+    catalogRequest<Preview>('preview/' + previewId).then(result => {
+      if (!cancelled) setPreview(result);
+    }).catch((failure: unknown) => {
+      if (cancelled) return;
+      if (failure instanceof AccountSessionExpired) expireSession();
+      else setError(failure instanceof Error ? failure.message : 'Could not open the catalog preview.');
+    });
+    return () => { cancelled = true; };
+  }, [previewId, expireSession]);
+
+  useEffect(() => {
+    let cancelled = false;
+    catalogRequest<HistoryEntry[]>('history').then(result => {
+      if (!cancelled) { setHistory(result); setHistoryError(''); }
+    }).catch((failure: unknown) => {
+      if (cancelled) return;
+      if (failure instanceof AccountSessionExpired) expireSession();
+      else setHistoryError('Could not load the catalog history.');
+    });
+    return () => { cancelled = true; };
+  }, [state?.id, state?.status, expireSession]);
 
   async function run(action: 'check' | 'skip' | 'apply') {
-    if (busy || (action !== 'check' && !preview)) return;
+    if (busy || running || (action !== 'check' && !currentPreview)) return;
     setError('');
     const message = {
       apply: 'Applying reviewed changes…',
       skip: 'Recalculating the preview without conflicting courses…',
-      check: source === 'LIVE' ? 'Reading the public Moodle pages. This can take several minutes…' : 'Reading saved catalog…',
+      check: 'Starting the catalog check…',
     };
     setBusy(message[action]);
     try {
-      if (action === 'apply' && preview) {
-        const changes = await post<Changes>('apply/' + preview.id);
-        setPreview({ ...preview, changes });
-        setApplied(true);
-      } else if (action === 'skip' && preview) {
-        setPreview(await post<Preview>('skip-conflicts/' + preview.id));
+      if (action === 'apply' && currentPreview) {
+        await catalogRequest<Changes>('apply/' + currentPreview.id, 'POST');
+        if (state) accept({ ...state, status: 'APPLIED' });
+      } else if (action === 'skip' && currentPreview) {
+        const filtered = await catalogRequest<Preview>('skip-conflicts/' + currentPreview.id, 'POST');
+        setPreview(filtered);
+        if (state) accept({ ...state, previewId: filtered.id });
       } else {
-        setApplied(false);
-        setPreview(null);
-        setPreview(await post<Preview>('preview?from=' + source));
+        accept(await catalogRequest<NonNullable<typeof state>>('preview?from=' + source, 'POST'));
       }
     } catch (failure) {
-      setPreview(null);
       if (failure instanceof AccountSessionExpired) expireSession();
       else setError(failure instanceof Error ? failure.message : 'Could not check the catalog. Please try again.');
-    } finally { setBusy(''); }
+    } finally { setBusy(''); void refresh(); }
   }
 
   return <AdminPage title="Manage Teacher and Course Catalog" icon="catalog"
     description="Select a Moodle source, review the changes, and apply the update to the catalog.">
     <div className="admin-panel admin-source">
       <div className="section-search"><label htmlFor="catalog-source">Fall 2026 catalog source</label>
-        <select id="catalog-source" disabled={!!busy} value={source}
-          onChange={e => { setSource(e.target.value as Source); setPreview(null); setError(''); }}>
+        <select id="catalog-source" disabled={!!busy || running} value={source}
+          onChange={e => { setSelectedSource(e.target.value as Source); setError(''); }}>
           <option value="LIVE">Public SDU Moodle · live</option>
           <option value="CACHE">Saved Moodle snapshot · offline</option>
         </select>
       </div>
-      <button className="account-button admin-primary" disabled={!!busy} onClick={() => void run('check')}>Check for updates</button>
+      <button className="account-button admin-primary" disabled={!!busy || running} onClick={() => void run('check')}>Check for updates</button>
     </div>
     {busy && <p className="admin-notice" role="status">{busy}</p>}
+    {running && <p className="admin-notice" role="status">The catalog check is running. You can leave this page and come back for the result.</p>}
+    {state?.status === 'FAILED' && <p className="admin-notice" data-tone="error" role="alert">{state.message}</p>}
+    {state?.status === 'READY' && !previewId && <p className="admin-notice">Another admin started the latest check and can apply its preview.</p>}
     {error && <p className="admin-notice" data-tone="error" role="alert">{error}</p>}
-    {preview && <CatalogResult preview={preview} applied={applied} busy={!!busy}
+    {currentPreview && <CatalogResult preview={currentPreview} applied={applied} busy={!!busy}
       onApply={() => void run('apply')} onSkip={() => void run('skip')} />}
+    <section className="admin-panel admin-catalog-history">
+      <h2>Catalog history</h2>
+      {historyError ? <p role="alert">{historyError}</p> : history?.length ? <ul>{history.map(entry => <li key={entry.id}>
+        <strong>{entry.status === 'APPLIED' ? 'Applied' : entry.status === 'SUPERSEDED' ? 'Superseded' : 'Failed'}</strong>
+        {' · '}{entry.source === 'LIVE' ? 'Live Moodle' : 'Saved snapshot'}
+        {' · '}<time dateTime={entry.finishedAt}>{new Date(entry.finishedAt).toLocaleString()}</time>
+        {entry.summary && <p>{entry.status === 'APPLIED' ? 'Added' : 'Proposed'} {entry.summary.teachersCreated} teachers · {entry.summary.coursesCreated} courses · {entry.summary.offeringsCreated} offerings</p>}
+        {entry.message && <p>{entry.message}</p>}
+      </li>)}</ul> : <p>{history ? 'No past checks yet.' : 'Loading history…'}</p>}
+    </section>
   </AdminPage>;
 }

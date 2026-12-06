@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType } from 'react-router';
-import { getCourses, getTeachers } from '../api/catalog';
-import type { Course, Teacher } from '../api/catalog';
+import { getCatalogTerms, getCourses, getTeachers } from '../api/catalog';
+import type { CatalogTerm, Course, Teacher } from '../api/catalog';
 import CoursesSection from '../components/CoursesSection';
 import TeachersSection from '../components/TeachersSection';
 import CatalogWelcome from '../components/CatalogWelcome';
@@ -24,6 +24,7 @@ export default function BrowsePage() {
   const navigationType = useNavigationType();
   const editingFilters = navigationType === 'REPLACE' && state?.catalogEdit === true;
   const [catalogSearch, setCatalogSearch] = useState(search);
+  const [terms, setTerms] = useState<CatalogTerm[]>([]);
   const filtersQuery = new URLSearchParams(catalogSearch);
   const showingCourses = hash === '#courses';
   const catalogTab = showingCourses ? '#courses' : '#teachers';
@@ -65,12 +66,18 @@ export default function BrowsePage() {
     if (!editingFilters) setCatalogSearch(search);
   }, [search, key, editingFilters]);
 
-  function updateFilter(parameter: 'teacher' | 'course' | 'sort' | 'courseSort' | 'mySchedule', value: string) {
+  useEffect(() => {
+    const controller = new AbortController();
+    getCatalogTerms(controller.signal).then(setTerms).catch(() => {});
+    return () => controller.abort();
+  }, []);
+
+  function updateFilter(parameter: 'teacher' | 'course' | 'sort' | 'courseSort' | 'mySchedule' | 'term', value: string) {
     const next = new URLSearchParams(filtersQuery);
     if (!value || (parameter === 'sort' && value === 'NAME_ASC') || (parameter === 'courseSort' && value === 'DEFAULT')) next.delete(parameter);
     else next.set(parameter, value);
     const nextSearch = next.size ? '?' + next.toString() : '';
-    if (parameter === 'mySchedule') setDisplay(null);
+    if (parameter === 'mySchedule' || parameter === 'term') setDisplay(null);
     setCatalogSearch(nextSearch);
     navigate({ search: nextSearch, hash }, { replace: true, state: { catalogEdit: true } });
   }
@@ -79,16 +86,18 @@ export default function BrowsePage() {
   const courseQuery = filtersQuery.get('course') ?? '';
   const teacherSort = readTeacherSort(filtersQuery.get('sort'));
   const courseSort = readCourseSort(filtersQuery.get('courseSort'));
+  const term = filtersQuery.get('term') ?? '';
+  const activeTerm = terms.find(item => item.active);
   const onlyFromSchedule = filtersQuery.get('mySchedule') === '1' && (studentId !== null || checking);
   const scheduleFailed = onlyFromSchedule && studentId !== null && eligibilityError === studentId;
   const waitingForSchedule = onlyFromSchedule && !studentReviews && !scheduleFailed;
   const teacherSearch = teacherQuery.trim();
   const courseSearch = courseQuery.trim();
-  const searchKey = JSON.stringify([teacherSearch, courseSearch]);
-  const loadTeachers = useCallback((signal: AbortSignal) => getTeachers(signal, teacherSearch, courseSearch, teacherSort),
-    [teacherSearch, courseSearch, teacherSort]);
-  const loadCourses = useCallback((signal: AbortSignal) => getCourses(signal, courseSearch, teacherSearch, courseSort),
-    [courseSearch, teacherSearch, courseSort]);
+  const searchKey = JSON.stringify([teacherSearch, courseSearch, term]);
+  const loadTeachers = useCallback((signal: AbortSignal) => getTeachers(signal, teacherSearch, courseSearch, teacherSort, term),
+    [teacherSearch, courseSearch, teacherSort, term]);
+  const loadCourses = useCallback((signal: AbortSignal) => getCourses(signal, courseSearch, teacherSearch, courseSort, term),
+    [courseSearch, teacherSearch, courseSort, term]);
   const teachers = useCatalogResults(searchKey, loadTeachers);
   const courses = useCatalogResults(searchKey, loadCourses);
 
@@ -210,6 +219,13 @@ export default function BrowsePage() {
             <Link to={{ search: catalogSearch, hash: '#teachers' }} aria-current={!showingCourses ? 'page' : undefined}>Teachers</Link>
             <Link to={{ search: catalogSearch, hash: '#courses' }} aria-current={showingCourses ? 'page' : undefined}>Courses</Link>
           </nav>
+          {terms.length > 0 && <label className="catalog-term-filter">Academic term
+            <select value={term} onChange={event => updateFilter('term', event.target.value)}>
+              <option value="">{activeTerm ? `${activeTerm.label} · Current` : 'All terms'}</option>
+              {terms.filter(item => !item.active || item.id === term).map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+              {activeTerm && <option value="all">All terms</option>}
+            </select>
+          </label>}
         </div>
         <div className="catalog-results-region">
           {!showingCourses ? <TeachersSection

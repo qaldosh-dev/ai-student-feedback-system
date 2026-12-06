@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import LoadingState from './LoadingState';
 import { CatalogFilterBar, CatalogSearchField } from './CatalogFilterBar';
 import type { Course, CourseSort } from '../api/catalog';
+import { catalogTermQuery } from '../api/catalog';
 import type { RelationshipContext } from '../pages/relationshipHighlights';
 import type { BrowseReturn } from '../pages/catalogNavigation';
 import { catalogCardId } from '../pages/catalogNavigation';
@@ -84,7 +85,7 @@ export default function CoursesSection({ courses, browseReturn, onOpenCard, tota
                   </span>
                 </div>
                 <h3>{course.name}</h3>
-                <Link to={`/courses/${course.id}`} state={{ browseReturn: target }} className="leave-review-link"
+                <Link to={`/courses/${course.id}${catalogTermQuery(new URLSearchParams(target?.search).get('term') ?? '')}`} state={{ browseReturn: target }} className="leave-review-link"
                   onClick={() => { if (target) onOpenCard?.(target); }}>View Course</Link>
               </div>
               <VerifiedRelationships relationships={verified} title={`${course.code} — ${course.name}`} />

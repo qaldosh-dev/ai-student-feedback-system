@@ -12,16 +12,20 @@ import org.jsoup.Jsoup;
 /** Explicit development command, never a Spring component or a startup task. */
 public class MoodleCatalogCrawl {
     public static int discoverPageCount(String html) {
+        return discoverPageCount(html, 4, "Fall 2026 (2026-2027)");
+    }
+
+    static int discoverPageCount(String html, int categoryId, String expectedHeading) {
         var document = Jsoup.parse(html);
         var heading = document.selectFirst("#page-header h1");
-        if (heading == null || !heading.text().equals("Fall 2026 (2026-2027)")) {
-            throw new IllegalArgumentException("Expected the Fall 2026 category before discovering pagination.");
+        if (heading == null || !heading.text().equals(expectedHeading)) {
+            throw new IllegalArgumentException("Unexpected Moodle category heading before discovering pagination.");
         }
         int lastPage = 0;
         var pagePattern = Pattern.compile("[?&]page=(\\d+)(?:&|$)");
         for (var link : document.select(".pagination a[href]")) {
             String href = link.attr("href");
-            if (!href.matches(".*[?&]categoryid=4(?:&.*)?$")) continue;
+            if (!href.matches(".*[?&]categoryid=" + categoryId + "(?:&.*)?$")) continue;
             var match = pagePattern.matcher(href);
             if (match.find()) lastPage = Math.max(lastPage, Integer.parseInt(match.group(1)));
         }

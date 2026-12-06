@@ -32,9 +32,10 @@ public interface TeacherRepository extends JpaRepository<Teacher, Long> {
                 group by o.teacher_id
             ) feedback on feedback.teacher_id = t.id
             where position(lower(:name) in lower(t.name)) > 0
-              and (:course = '' or exists (
+              and ((:course = '' and :term = '') or exists (
                   select 1 from course_offerings o join courses c on c.id = o.course_id
                   where o.teacher_id = t.id
+                    and (:term = '' or o.semester in (:term, :alias))
                     and (position(lower(:course) in lower(c.code)) > 0
                          or position(lower(:course) in lower(c.name)) > 0)
               ))
@@ -50,7 +51,7 @@ public interface TeacherRepository extends JpaRepository<Teacher, Long> {
             """, nativeQuery = true)
     List<CatalogTeacher> findCatalogTeachers(@Param("name") String name,
                                              @Param("course") String course,
-                                             @Param("sort") String sort);
+                                             @Param("sort") String sort, @Param("term") String term, @Param("alias") String alias);
 
     interface CatalogTeacher {
         Long getId();

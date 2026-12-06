@@ -68,10 +68,10 @@ public class VerifiedCourseService {
                     decisions.delete(decision);
                     decision = null;
                 }
-                var outcome = decision == null ? match(entry, catalogCourses, catalogTeachers, catalogOfferings)
-                        : MatchResult.verified(decision.getCourseOffering());
-                var match = outcome.offering();
                 var previous = existing.remove(entry.getId());
+                var outcome = decision == null ? match(entry, catalogCourses, catalogTeachers, catalogOfferings,
+                        previous == null ? null : previous.getCourseOffering()) : MatchResult.verified(decision.getCourseOffering());
+                var match = outcome.offering();
                 var previousPending = unresolved.remove(entry.getId());
                 if (previous != null && (match == null || !previous.getCourseOffering().getId().equals(match.getId()))) {
                     verified.delete(previous);
@@ -101,7 +101,7 @@ public class VerifiedCourseService {
     }
 
     private MatchResult match(ExtractedScheduleEntry entry, List<Course> courses,
-                                 List<Teacher> teachers, List<CourseOffering> offerings) {
+                                 List<Teacher> teachers, List<CourseOffering> offerings, CourseOffering previous) {
         if (!complete(entry))
             return MatchResult.pending(Reason.INCOMPLETE_ENTRY);
         var courseMatches = courses.stream().filter(c -> normalize(c.getCode()).equals(normalize(entry.getCourseCode()))).toList();
@@ -119,8 +119,17 @@ public class VerifiedCourseService {
         // The source does not identify a Moodle shell. Never choose arbitrarily between offerings.
         // Term/group remain schedule evidence, not a claim that this catalog covers historical enrollment.
         if (related.isEmpty()) return MatchResult.pending(Reason.NO_COURSE_OFFERING);
-        if (related.size() != 1) return MatchResult.pending(Reason.AMBIGUOUS_OFFERING);
-        return MatchResult.verified(related.getFirst());
+        if (related.size() == 1) return MatchResult.verified(related.getFirst());
+        if (previous != null && related.stream().anyMatch(o -> o.getId().equals(previous.getId()))
+                && related.stream().filter(o -> offeringTerm(o.getSemester()).equals(offeringTerm(previous.getSemester()))).count() == 1) {
+            return MatchResult.verified(previous);
+        }
+        var sameTerm = related.stream().filter(o -> offeringTerm(o.getSemester()).equals(normalize(entry.getAcademicTerm()))).toList();
+        return sameTerm.size() == 1 ? MatchResult.verified(sameTerm.getFirst()) : MatchResult.pending(Reason.AMBIGUOUS_OFFERING);
+    }
+
+    private static String offeringTerm(String semester) {
+        return "Fall 2026".equals(semester) ? "2026-2027 1 term" : normalize(semester);
     }
 
     /** Exactly one outcome: a confident offering or a safe unresolved reason. Not an API DTO. */

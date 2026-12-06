@@ -12,13 +12,17 @@ import java.util.stream.Collectors;
 /** Pure in-memory planning: no Spring context, entities, repositories or database connection. */
 public class MoodleImportMapper {
     public Result map(List<MoodleCourseRecord> records) {
+        return map(records, CatalogTerms.LEGACY_TERM);
+    }
+
+    Result map(List<MoodleCourseRecord> records, String academicTerm) {
         var reviews = new ArrayList<Review>();
         var valid = new ArrayList<MoodleCourseRecord>();
         for (var record : records) {
             if (!positive(record.moodleTeacherId()) || !positive(record.moodleCourseId())
                     || invalidText(record.teacherName()) || invalidText(record.courseCode())
-                    || invalidText(record.courseName()) || !"Fall 2026".equals(record.semester())) {
-                reviews.add(new Review(record, "Missing/invalid identity, required text or Fall 2026 semester"));
+                    || invalidText(record.courseName()) || !academicTerm.equals(record.semester())) {
+                reviews.add(new Review(record, "Missing/invalid identity, required text or unexpected semester"));
             } else {
                 valid.add(record);
             }

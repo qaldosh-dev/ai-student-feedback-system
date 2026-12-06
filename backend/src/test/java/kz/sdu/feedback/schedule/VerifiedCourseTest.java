@@ -130,6 +130,25 @@ class VerifiedCourseTest {
         assertPending(Reason.AMBIGUOUS_OFFERING);
     }
 
+    @Test void repeatedTeacherAndCoursePreferTheUniqueOfferingForTheScheduleTerm() {
+        var next = offerings.saveAndFlush(new CourseOffering(teacher, course, "2026-2027 2 term", null, 101L));
+        standardRow(upload);
+        row(upload, "ABC 789", "Experimental Design", "Morgan Rivera", "01-N", "2026-2027 2 term");
+        var result = service.list(EMAIL);
+        assertEquals(2, result.size());
+        assertEquals(next.getId(), result.stream().filter(course -> "2026-2027 2 term".equals(course.academicTerm()))
+                .findFirst().orElseThrow().courseOfferingId());
+    }
+
+    @Test void importingAnotherTermPreservesPreviouslyVerifiedHistoricalEvidence() {
+        row(upload, "ABC 789", "Experimental Design", "Morgan Rivera", "01-N", "2025-2026 1 term");
+        var original = service.list(EMAIL).getFirst();
+        offerings.saveAndFlush(new CourseOffering(teacher, course, "2026-2027 2 term", null, 101L));
+        var verified = service.list(EMAIL).getFirst();
+        assertEquals(original.verifiedCourseId(), verified.verifiedCourseId());
+        assertEquals(original.courseOfferingId(), verified.courseOfferingId());
+    }
+
     @Test void normalizedCourseCodeAmbiguityFailsClosed() {
         courses.saveAndFlush(new Course("abc 789", "Experimental Design"));
         standardRow(upload);

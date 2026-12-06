@@ -33,16 +33,20 @@ public class MoodleCatalogParser {
     }
 
     public ParseResult parse(String html, int sourcePage) {
+        return parse(html, sourcePage, 4, "Fall 2026 (2026-2027)", CatalogTerms.LEGACY_TERM);
+    }
+
+    ParseResult parse(String html, int sourcePage, int categoryId, String expectedHeading, String academicTerm) {
         if (sourcePage < 0) {
             throw new IllegalArgumentException("Page number must be non-negative.");
         }
         var document = Jsoup.parse(html);
         Element heading = document.selectFirst("#page-header h1");
-        if (heading == null || !heading.text().equals("Fall 2026 (2026-2027)")) {
-            throw new IllegalArgumentException("Expected the public Fall 2026 category heading.");
+        if (heading == null || !heading.text().equals(expectedHeading)) {
+            throw new IllegalArgumentException("Unexpected public Moodle category heading.");
         }
         var cards = document.select(
-                ".courses.category-browse-4 [data-region=course-content]");
+                ".courses.category-browse-" + categoryId + " [data-region=course-content]");
         if (cards.isEmpty()) {
             throw new IllegalArgumentException("No course cards found; the Moodle layout may have changed.");
         }
@@ -108,7 +112,7 @@ public class MoodleCatalogParser {
             }
             sourceCards.add(new SourceCard(moodleId, sourcePage, sourceTitle, rawCode, code, name, teachers.size(), ""));
             for (TeacherContact teacher : teachers) {
-                records.add(new MoodleCourseRecord(teacher.name(), code, name, "Fall 2026",
+                records.add(new MoodleCourseRecord(teacher.name(), code, name, academicTerm,
                         moodleId, sourcePage, sourceTitle, teacher.id()));
             }
         }

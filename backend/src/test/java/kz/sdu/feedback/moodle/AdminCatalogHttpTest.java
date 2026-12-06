@@ -44,13 +44,59 @@ class AdminCatalogHttpTest {
     @Autowired CourseRepository courses;
     @MockitoBean AdminCatalogSource source;
     @Autowired MoodleCatalogJobs jobs;
+    @Autowired CatalogTermRepository terms;
     @Autowired CourseOfferingRepository offerings;
 
     @BeforeEach void cleanCatalog() {
         jobs.deleteAll();
+        terms.deleteAll();
         offerings.deleteAll();
         courses.deleteAll();
         teachers.deleteAll();
+    }
+
+    @Test void opensNewTermWithoutReplacingHistoryAndUpdatesTheSameTermIdempotently() throws Exception {
+        var fall = new CatalogTerm("Fall 2026", 2026, 1, 4);
+        fall.imported = true;
+        fall.activeSlot = 1;
+        terms.saveAndFlush(fall);
+        var previousTeacher = teachers.saveAndFlush(new kz.sdu.feedback.teacher.entity.Teacher("Previous Teacher", null, 501L));
+        var course = courses.saveAndFlush(new Course("CSS 901", "Same Course"));
+        var previousOffering = offerings.saveAndFlush(new kz.sdu.feedback.offering.entity.CourseOffering(previousTeacher, course, "Fall 2026", null, 101L));
+
+        String term = "2026-2027 2 term";
+        String create = "/api/admin/catalog/terms?startYear=2026&termNumber=2&categoryId=7";
+        String activate = "/api/admin/catalog/terms/activate";
+        var admin = user("admin").roles("ADMIN");
+        mvc.perform(post(create).with(csrf()).with(user("student").roles("STUDENT"))).andExpect(status().isForbidden());
+        mvc.perform(post(create).with(admin)).andExpect(status().isForbidden());
+        mvc.perform(post(create).with(admin).with(csrf())).andExpect(status().isCreated());
+        mvc.perform(post(activate).param("term", term).with(admin).with(csrf())).andExpect(status().isConflict());
+        mvc.perform(get("/api/catalog/terms")).andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(post(CHECK).param("term", term).with(admin).with(csrf())).andExpect(status().isBadRequest());
+
+        var candidates = new MoodleImportMapper().map(List.of(new MoodleCourseRecord(
+                "Next Teacher", "CSS 901", "Same Course", term, 101L, 0, "CSS 901 Same Course", 502L)), term);
+        when(source.load(eq(AdminCatalogSource.Source.LIVE), any(CatalogTerm.class)))
+                .thenReturn(new AdminCatalogSource.Snapshot(null, 1, 1, 0, candidates));
+        String check = "/api/admin/catalog/preview?from=LIVE&term=2026-2027%202%20term";
+        var preview = check(check, "admin").andExpect(status().isOk()).andExpect(jsonPath("$.academicTerm").value(term))
+                .andReturn();
+        String id = json.readTree(preview.getResponse().getContentAsString()).get("id").asString();
+        mvc.perform(post(APPLY + id).with(admin).with(csrf())).andExpect(status().isOk());
+        mvc.perform(post(activate).param("term", term).with(admin).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.active").value(true));
+        mvc.perform(get("/api/teachers")).andExpect(jsonPath("$[0].name").value("Next Teacher"))
+                .andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(get("/api/courses").param("teacherQ", "Previous")).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/api/courses/" + course.getId())).andExpect(jsonPath("$.teacherOfferings[0].teacherName").value("Next Teacher"));
+        mvc.perform(get("/api/courses/" + course.getId()).param("term", "Fall 2026"))
+                .andExpect(jsonPath("$.teacherOfferings[0].teacherName").value("Previous Teacher"));
+        check(check, "admin").andExpect(jsonPath("$.changes.summary.offeringsCreated").value(0))
+                .andExpect(jsonPath("$.changes.summary.offeringsReused").value(1));
+        assertEquals(1, courses.count());
+        assertEquals(2, offerings.count());
+        assertEquals("Fall 2026", offerings.findById(previousOffering.getId()).orElseThrow().getSemester());
     }
     private static final String CHECK = "/api/admin/catalog/preview?from=CACHE";
     private static final String APPLY = "/api/admin/catalog/apply/";
@@ -189,7 +235,7 @@ class AdminCatalogHttpTest {
     }
 
     private void start(String path, String owner) throws Exception {
-        mvc.perform(post(path).with(user(owner).roles("ADMIN")).with(csrf()))
+        mvc.perform(post(java.net.URI.create(path)).with(user(owner).roles("ADMIN")).with(csrf()))
                 .andExpect(status().isAccepted()).andExpect(jsonPath("$.status").value("RUNNING"));
     }
 

@@ -34,7 +34,9 @@ This is an independently developed student MVP, not an official SDU service.
 
 ### Admin catalog
 
-Open **Admin Area → Manage Teacher and Course Catalog** with an ADMIN account. Choose the live public SDU Moodle Fall 2026 catalog or a saved snapshot, then select **Check for updates**. Reading the live catalog can take several minutes. The preview lists additions, display name corrections, skipped records, and blocking conflicts. **Apply changes** commits the reviewed plan in one transaction. A changed plan requires a fresh preview. Existing offerings and their feedback keep their IDs.
+Open **Admin Area → Manage Teacher and Course Catalog** with an ADMIN account. Select the academic term or add one using the category ID from its public Moodle page. The live import checks the Moodle heading against the selected term. The saved snapshot is available for Fall 2026.
+
+Use **Check for updates** to read Moodle in the background and see additions, name corrections, skipped records, and blocking conflicts. **Apply changes** commits the reviewed plan in one transaction. After the first import, use **Make current term** to switch the default public catalog. Visitors can select an earlier term. Another check for the same term adds eligible changes without deleting previous offerings or feedback.
 
 The offline option reads the complete crawl under `work/moodle-cache/fall-2026/` and shows its capture time. For another working directory or deployment, set the Spring property `app.moodle.cache-directory` to the absolute snapshot directory. Each preview belongs to the signed-in admin session and is valid for 15 minutes.
 

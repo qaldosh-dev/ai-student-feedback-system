@@ -12,6 +12,7 @@ class MoodleCatalogJob {
     @Id UUID id;
     @Version Long version;
     @Column(nullable = false, length = 254) String ownerEmail;
+    @Column(nullable = false, length = 40) String academicTerm;
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 16) AdminCatalogSource.Source source;
     @Enumerated(EnumType.STRING)
@@ -26,9 +27,10 @@ class MoodleCatalogJob {
 
     protected MoodleCatalogJob() { }
 
-    MoodleCatalogJob(String ownerEmail, AdminCatalogSource.Source source, Instant startedAt) {
+    MoodleCatalogJob(String ownerEmail, AdminCatalogSource.Source source, Instant startedAt, String academicTerm) {
         id = UUID.randomUUID();
         this.ownerEmail = ownerEmail;
+        this.academicTerm = academicTerm;
         this.source = source;
         this.startedAt = startedAt;
         status = Status.RUNNING;

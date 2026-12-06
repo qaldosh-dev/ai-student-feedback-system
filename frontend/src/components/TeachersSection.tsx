@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import LoadingState from './LoadingState';
 import { CatalogFilterBar, CatalogSearchField } from './CatalogFilterBar';
 import type { Teacher, TeacherSort } from '../api/catalog';
+import { catalogTermQuery } from '../api/catalog';
 import type { RelationshipContext } from '../pages/relationshipHighlights';
 import { catalogCardId } from '../pages/catalogNavigation';
 import type { BrowseReturn } from '../pages/catalogNavigation';
@@ -110,7 +111,7 @@ export default function TeachersSection({ teachers, browseReturn, onOpenCard, to
                 <VerifiedRelationships relationships={verified} showActions={verified.length > 1} title={teacher.name} />
               </div>
               <div className="teacher-card-actions">
-                <Link to={`/teachers/${teacher.id}`} state={{ browseReturn: target }} className="leave-review-link"
+                <Link to={`/teachers/${teacher.id}${catalogTermQuery(new URLSearchParams(target?.search).get('term') ?? '')}`} state={{ browseReturn: target }} className="leave-review-link"
                   onClick={() => { if (target) onOpenCard?.(target); }}>View Profile</Link>
                 {verified.length === 1 && <RelationshipReviewLink row={verified[0]} />}
               </div>

@@ -64,6 +64,18 @@ class MoodleCatalogCrawlTest {
         assertThrows(IOException.class, () -> source.load(AdminCatalogSource.Source.CACHE));
     }
 
+    @Test void newTermRequiresTheMatchingMoodleHeadingAndCategory() throws Exception {
+        var source = new AdminCatalogSource(directory.toString());
+        var client = org.mockito.Mockito.mock(MoodleCatalogClient.class);
+        var term = new CatalogTerm("2026-2027 2 term", 2026, 2, 7);
+        String old = page(10).replace("page=1", "page=0");
+        String next = old.replace("Fall 2026 (2026-2027)", "Spring 2027 (2026-2027)")
+                .replace("categoryid=4", "categoryid=7").replace("category-browse-4", "category-browse-7");
+        org.mockito.Mockito.when(client.fetchPage(0)).thenReturn(old, next);
+        assertThrows(IllegalArgumentException.class, () -> source.live(client, term));
+        assertEquals("2026-2027 2 term", source.live(client, term).candidates().offerings().getFirst().semester());
+    }
+
     private String page(long id) {
         return "<header id='page-header'><h1>Fall 2026 (2026-2027)</h1></header>"
                 + "<nav class='pagination'><a href='?categoryid=4&amp;page=1'>2</a></nav>"

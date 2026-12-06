@@ -61,7 +61,7 @@ function AccountRoleSetup() {
     const controller = new AbortController();
     setLoading(true);
     setSearchError('');
-    getTeachers(controller.signal, query)
+    getTeachers(controller.signal, query, '', 'NAME_ASC', 'all')
       .then(results => { if (!controller.signal.aborted) setTeachers(results); })
       .catch(() => { if (!controller.signal.aborted) setSearchError('Could not load teachers. Please try searching again.'); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });

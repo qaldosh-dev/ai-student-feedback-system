@@ -33,21 +33,27 @@ class AdminCatalogService {
     private final MoodleCatalogJobs jobs;
     private final AdminCatalogSource source;
     private final MoodleCatalogImportService importer;
+    private final CatalogTerms terms;
     private final ObjectMapper json;
     private final TransactionTemplate transaction;
     private final ExecutorService worker = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("moodle-catalog").factory());
 
     AdminCatalogService(MoodleCatalogJobs jobs, AdminCatalogSource source, MoodleCatalogImportService importer,
-                        ObjectMapper json, PlatformTransactionManager manager) {
+                        ObjectMapper json, PlatformTransactionManager manager, CatalogTerms terms) {
         this.jobs = jobs;
         this.source = source;
         this.importer = importer;
         this.json = json;
+        this.terms = terms;
         transaction = new TransactionTemplate(manager);
         transaction.setIsolationLevel(TransactionDefinition.ISOLATION_SERIALIZABLE);
     }
 
-    State start(AdminCatalogSource.Source from, String owner) {
+    State start(AdminCatalogSource.Source from, String owner, String academicTerm) {
+        var term = terms.forCheck(academicTerm);
+        if (from == AdminCatalogSource.Source.CACHE && !CatalogTerms.LEGACY_TERM.equals(term.academicTerm)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The saved Moodle snapshot is for Fall 2026 only.");
+        }
         MoodleCatalogJob job;
         try {
             job = transaction.execute(status -> {
@@ -63,21 +69,22 @@ class AdminCatalogService {
                         jobs.saveAndFlush(previous);
                     }
                 });
-                return jobs.saveAndFlush(new MoodleCatalogJob(owner, from, now));
+                return jobs.saveAndFlush(new MoodleCatalogJob(owner, from, now, term.academicTerm));
             });
         } catch (ConcurrencyFailureException | DataIntegrityViolationException race) {
             throw conflict("Another catalog operation is in progress. Try again when it finishes.");
         }
-        worker.execute(() -> check(job.id, from));
-        return new State(job.id, job.source, RUNNING, null, null);
+        worker.execute(() -> check(job.id, from, term));
+        return new State(job.id, job.source, RUNNING, null, null, term.academicTerm);
     }
 
-    private void check(UUID id, AdminCatalogSource.Source from) {
+    private void check(UUID id, AdminCatalogSource.Source from, CatalogTerm term) {
         try {
-            var snapshot = source.load(from);
+            var snapshot = CatalogTerms.LEGACY_TERM.equals(term.academicTerm) && term.moodleCategoryId == 4
+                    ? source.load(from) : source.load(from, term);
             var candidates = snapshot.candidates();
             var preview = new Preview(UUID.randomUUID(), from, snapshot.asOf(), snapshot.pages(), snapshot.cards(),
-                    snapshot.skippedCards(), candidates.reviews().size(), List.of(), importer.previewChanges(candidates));
+                    snapshot.skippedCards(), candidates.reviews().size(), List.of(), importer.previewChanges(candidates), term.academicTerm);
             completeCheck(id, job -> {
                 savePreview(job, preview, candidates);
                 job.ready(Instant.now());
@@ -88,7 +95,7 @@ class AdminCatalogService {
         } catch (IOException | IllegalArgumentException invalid) {
             String message = from == AdminCatalogSource.Source.CACHE
                     ? "A complete saved Fall 2026 catalog is unavailable. Choose live Moodle or configure a saved snapshot."
-                    : "Could not read the complete Fall 2026 catalog from Moodle. Try again.";
+                    : "Could not read the complete Moodle catalog. Check the category ID and confirm that Moodle displays " + term.heading() + ".";
             if (from == AdminCatalogSource.Source.LIVE
                     && (invalid instanceof HttpTimeoutException || invalid.getCause() instanceof HttpTimeoutException)) {
                 message = "The connection to public SDU Moodle timed out. Try again when the site is reachable.";
@@ -110,7 +117,7 @@ class AdminCatalogService {
             boolean interrupted = overdue(job.status(), job.startedAt(), Instant.now());
             return new State(job.id(), job.source(), interrupted ? FAILED : job.status(),
                     job.ownerEmail().equals(owner) ? job.previewId() : null,
-                    interrupted ? INTERRUPTED : job.failureMessage());
+                    interrupted ? INTERRUPTED : job.failureMessage(), job.academicTerm());
         }).orElse(null);
     }
 
@@ -133,7 +140,7 @@ class AdminCatalogService {
                 var candidates = original.withoutCourses(Set.copyOf(codes));
                 int excluded = previous.excludedRelationships() + original.offerings().size() - candidates.offerings().size();
                 var preview = new Preview(UUID.randomUUID(), previous.source(), previous.asOf(), previous.pages(),
-                        previous.cards(), previous.skippedCards(), excluded, List.copyOf(skipped), importer.previewChanges(candidates));
+                        previous.cards(), previous.skippedCards(), excluded, List.copyOf(skipped), importer.previewChanges(candidates), job.academicTerm);
                 savePreview(job, preview, candidates);
                 return preview;
             });
@@ -150,7 +157,10 @@ class AdminCatalogService {
                 if (!preview.changes().summary().conflicts().isEmpty()) {
                     throw conflict("Resolve the catalog conflicts before applying changes.");
                 }
-                var result = importer.applyChanges(readCandidates(job), preview.changes());
+                var candidates = readCandidates(job);
+                if (candidates.offerings().isEmpty()) throw conflict("There are no eligible Moodle offerings for this term.");
+                var result = importer.applyChanges(candidates, preview.changes());
+                terms.markImported(job.academicTerm);
                 job.status = APPLIED;
                 job.finishedAt = Instant.now();
                 job.candidatesJson = null;
@@ -164,7 +174,7 @@ class AdminCatalogService {
     List<HistoryEntry> history() {
         return jobs.findTop20ByStatusInOrderByFinishedAtDesc(EnumSet.of(APPLIED, SUPERSEDED, FAILED)).stream()
                 .map(job -> new HistoryEntry(job.id, job.source, job.status, job.startedAt, job.finishedAt,
-                        job.previewJson == null ? null : readPreview(job).changes().summary(), job.failureMessage)).toList();
+                        job.previewJson == null ? null : readPreview(job).changes().summary(), job.failureMessage, job.academicTerm)).toList();
     }
 
     private MoodleCatalogJob requireLatest(UUID id, String owner, boolean allowApplied) {
@@ -191,9 +201,9 @@ class AdminCatalogService {
 
     @PreDestroy void stop() { worker.shutdownNow(); }
 
-    record State(UUID id, AdminCatalogSource.Source source, MoodleCatalogJob.Status status, UUID previewId, String message) { }
+    record State(UUID id, AdminCatalogSource.Source source, MoodleCatalogJob.Status status, UUID previewId, String message, String academicTerm) { }
     record Preview(UUID id, AdminCatalogSource.Source source, String asOf, int pages, int cards, int skippedCards,
-                   int excludedRelationships, List<String> skippedCourseCodes, MoodleCatalogImportService.Changes changes) { }
+                   int excludedRelationships, List<String> skippedCourseCodes, MoodleCatalogImportService.Changes changes, String academicTerm) { }
     record HistoryEntry(UUID id, AdminCatalogSource.Source source, MoodleCatalogJob.Status status, Instant startedAt,
-                        Instant finishedAt, MoodleCatalogImportService.Summary summary, String message) { }
+                        Instant finishedAt, MoodleCatalogImportService.Summary summary, String message, String academicTerm) { }
 }

@@ -19,9 +19,10 @@ public interface CourseRepository extends JpaRepository<Course, Long> {
                 group by o.course_id
             ) feedback on feedback.course_id = c.id
             where (position(lower(:course) in lower(c.code)) > 0 or position(lower(:course) in lower(c.name)) > 0)
-              and (:teacher = '' or exists (
+              and ((:teacher = '' and :term = '') or exists (
                   select 1 from course_offerings o join teachers t on t.id = o.teacher_id
                   where o.course_id = c.id and position(lower(:teacher) in lower(t.name)) > 0
+                    and (:term = '' or o.semester in (:term, :alias))
               ))
             order by
                 case when :sort <> 'DEFAULT' and feedback.review_count is null then 1 else 0 end,
@@ -30,7 +31,7 @@ public interface CourseRepository extends JpaRepository<Course, Long> {
                 c.code, c.id
             """, nativeQuery = true)
     List<CatalogCourse> findCatalogCourses(@Param("course") String course, @Param("teacher") String teacher,
-                                          @Param("sort") String sort);
+                                          @Param("sort") String sort, @Param("term") String term, @Param("alias") String alias);
 
     interface CatalogCourse {
         Long getId();

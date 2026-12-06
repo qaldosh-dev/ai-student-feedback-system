@@ -12,6 +12,7 @@ export type CatalogState = {
   status: 'RUNNING' | 'READY' | 'APPLIED' | 'FAILED' | 'SUPERSEDED';
   previewId: string | null;
   message: string | null;
+  academicTerm: string;
 };
 
 export async function catalogRequest<T>(path: string, method: 'GET' | 'POST' = 'GET'): Promise<T> {

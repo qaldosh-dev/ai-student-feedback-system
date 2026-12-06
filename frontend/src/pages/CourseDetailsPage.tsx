@@ -3,7 +3,7 @@ import LoadingState from '../components/LoadingState';
 import TeacherAvatar from '../components/TeacherAvatar';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router';
-import { getCourseDetails } from '../api/catalog';
+import { catalogTermQuery, getCourseDetails } from '../api/catalog';
 import type { CourseDetails } from '../api/catalog';
 import { catalogFeedbackUrl } from '../api/publicFeedback';
 import { browseDestination, readBrowseReturn, readVisibleCount } from './catalogNavigation';
@@ -16,7 +16,8 @@ export default function CourseDetailsPage() {
 }
 
 function Details({ courseId }: { courseId: string }) {
-  const { state } = useLocation();
+  const { search, state } = useLocation();
+  const term = new URLSearchParams(search).get('term') ?? new URLSearchParams(state?.browseReturn?.search).get('term') ?? '';
   const browseReturn = readBrowseReturn(state?.browseReturn);
   const fromTeacher = state?.fromTeacher;
   const teacherOrigin = Number.isSafeInteger(fromTeacher?.id) && fromTeacher.id > 0
@@ -28,26 +29,26 @@ function Details({ courseId }: { courseId: string }) {
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true); setError(''); setCourse(null);
-    getCourseDetails(courseId, controller.signal)
+    getCourseDetails(courseId, controller.signal, term)
       .then(result => { if (!controller.signal.aborted) setCourse(result); })
       .catch(() => { if (!controller.signal.aborted) setError('Could not load course details. Please try again.'); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [courseId, attempt]);
+  }, [courseId, attempt, term]);
 
   return <main id="main" className="container role-area">
-    <Link className="student-back-link" to={teacherOrigin ? `/teachers/${teacherOrigin.id}` : browseDestination(browseReturn, '#courses')}
+    <Link className="student-back-link" to={teacherOrigin ? `/teachers/${teacherOrigin.id}${catalogTermQuery(term)}` : browseDestination(browseReturn, '#courses')}
       state={teacherOrigin ? { browseReturn, visibleCourses: readVisibleCount(state?.visibleCourses) } : { browseReturn }}>
       <span aria-hidden="true">←</span> {teacherOrigin ? `Back to ${teacherOrigin.name}` : 'Back to Browse'}
     </Link>
     <h1>Course Details</h1>
-    <CourseDetailsContent course={course} browseReturn={browseReturn} initialVisible={readVisibleCount(state?.visibleTeachers)}
+    <CourseDetailsContent course={course} browseReturn={browseReturn} term={term} initialVisible={readVisibleCount(state?.visibleTeachers)}
       loading={loading} error={error} onRetry={() => setAttempt(value => value + 1)} />
   </main>;
 }
 
-export function CourseDetailsContent({ course, browseReturn, initialVisible, loading, error, onRetry }: {
-  course: CourseDetails | null; browseReturn?: BrowseReturn; initialVisible?: number; loading: boolean; error: string; onRetry: () => void;
+export function CourseDetailsContent({ course, browseReturn, initialVisible, loading, error, onRetry, term = '' }: {
+  course: CourseDetails | null; browseReturn?: BrowseReturn; initialVisible?: number; loading: boolean; error: string; onRetry: () => void; term?: string;
 }) {
   if (loading) return <LoadingState label="Loading course details…" />;
   if (error) return <div className="state-message error-message" role="alert"><p>{error}</p><button type="button" onClick={onRetry}>Retry</button></div>;
@@ -57,14 +58,14 @@ export function CourseDetailsContent({ course, browseReturn, initialVisible, loa
       <span className="course-code">{course.courseCode}</span>
       <h2>{course.courseName}</h2>
     </header>
-    <CourseTeacherList course={course} browseReturn={browseReturn} initialVisible={initialVisible} />
+    <CourseTeacherList course={course} browseReturn={browseReturn} initialVisible={initialVisible} term={term} />
   </>;
 }
 
 const TEACHERS_PER_BATCH = 4;
 
-function CourseTeacherList({ course, browseReturn, initialVisible }: {
-  course: CourseDetails; browseReturn?: BrowseReturn; initialVisible?: number;
+function CourseTeacherList({ course, browseReturn, initialVisible, term }: {
+  course: CourseDetails; browseReturn?: BrowseReturn; initialVisible?: number; term: string;
 }) {
   const [limit, setLimit] = useState(initialVisible ?? TEACHERS_PER_BATCH);
   const total = course.teacherOfferings.length;
@@ -90,7 +91,7 @@ function CourseTeacherList({ course, browseReturn, initialVisible }: {
             </span>}
           </div>
           <div className="student-card-actions">
-            <Link className="student-link-button" to={`/teachers/${teacher.teacherId}`} state={{ browseReturn }}>View Teacher Profile</Link>
+            <Link className="student-link-button" to={`/teachers/${teacher.teacherId}${catalogTermQuery(term)}`} state={{ browseReturn }}>View Teacher Profile</Link>
             <Link className={`student-link-button${teacher.publishedReviewCount === 0 ? '' : ' profile-feedback-link'}`}
               to={catalogFeedbackUrl(teacher.teacherId, course.courseId, teacher.academicTerm)}
               state={{ browseReturn, feedbackOrigin: 'course', visibleTeachers }}>View Feedback</Link>

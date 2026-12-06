@@ -114,6 +114,19 @@ test('default API remains backward compatible and ignores whitespace-only filter
   await getTeachers(new AbortController().signal, '  ', '  ', 'NAME_ASC');
 });
 
+test('the chosen catalog term is sent with search and preserved in teacher profile links', async () => {
+  const term = '2026-2027 2 term';
+  globalThis.fetch = async path => {
+    const url = new URL(path, 'https://feedback.test');
+    assert.equal(url.searchParams.get('term'), term);
+    assert.equal(url.searchParams.get('q'), 'Teacher');
+    return { ok: true, json: async () => teachers };
+  };
+  await getTeachers(new AbortController().signal, 'Teacher', '', 'NAME_ASC', term);
+  const html = render({ browseReturn: { hash: '#teachers', search: '?term=2026-2027+2+term', visibleCount: 24 } });
+  assert.match(html, /href="\/teachers\/\d+\?term=2026-2027\+2\+term"/);
+});
+
 test('errors never expose backend response details and retry uses the same sort and filters', async () => {
   const calls = [];
   globalThis.fetch = async url => { calls.push(url); return { ok: calls.length > 1, json: async () => calls.length > 1 ? teachers : { message: 'Private SQL' } }; };
@@ -126,9 +139,9 @@ test('errors never expose backend response details and retry uses the same sort 
 test('Browse wires independent sort state and keeps settled rows visible during a refresh', async () => {
   const source = await readFile(new URL('../src/pages/BrowsePage.tsx', import.meta.url), 'utf8');
   assert.match(source, /readTeacherSort\(filtersQuery.get\('sort'\)\)/);
-  assert.match(source, /getTeachers\(signal, teacherSearch, courseSearch, teacherSort\)/);
+  assert.match(source, /getTeachers\(signal, teacherSearch, courseSearch, teacherSort, term\)/);
   assert.match(source, /readCourseSort\(filtersQuery.get\('courseSort'\)\)/);
-  assert.match(source, /getCourses\(signal, courseSearch, teacherSearch, courseSort\)/);
+  assert.match(source, /getCourses\(signal, courseSearch, teacherSearch, courseSort, term\)/);
   assert.match(source, /useCatalogResults\(searchKey, loadTeachers\)/);
   assert.match(source, /useCatalogResults\(searchKey, loadCourses\)/);
   assert.match(source, /sort={teacherSort}/); assert.match(source, /onSortChange={value => updateFilter\('sort', value\)}/);

@@ -16,6 +16,13 @@ import java.util.Locale;
 public class MoodleCatalogClient {
     public static final URI FIRST_PAGE = URI.create(
             "https://moodle.sdu.edu.kz/course/index.php?categoryid=4&lang=ru");
+    private final URI category;
+
+    public MoodleCatalogClient() { this(4); }
+
+    MoodleCatalogClient(int categoryId) {
+        category = URI.create("https://moodle.sdu.edu.kz/course/index.php?categoryid=" + categoryId + "&lang=ru");
+    }
 
     public String fetchFirstPage() throws IOException, InterruptedException {
         return fetchPage(0);
@@ -25,7 +32,7 @@ public class MoodleCatalogClient {
         if (page < 0) {
             throw new IllegalArgumentException("Page number must be non-negative.");
         }
-        URI url = URI.create(FIRST_PAGE + "&browse=courses&perpage=20&page=" + page);
+        URI url = URI.create(category + "&browse=courses&perpage=20&page=" + page);
         // No CookieHandler, authentication, redirects or retries.
         try (var client = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))

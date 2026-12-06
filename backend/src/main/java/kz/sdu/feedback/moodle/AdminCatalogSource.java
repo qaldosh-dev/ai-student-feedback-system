@@ -36,10 +36,18 @@ class AdminCatalogSource {
         }
         int skipped = (int) cached.cards().stream().filter(c -> !c.skipReason().isEmpty()).count();
         checkCardIds(cached.cards(), new HashSet<>());
-        return snapshot(cached.status().getProperty("finishedAt"), pages, cached.cards().size(), skipped, cached.records());
+        return snapshot(cached.status().getProperty("finishedAt"), pages, cached.cards().size(), skipped, cached.records(), CatalogTerms.LEGACY_TERM);
+    }
+
+    Snapshot load(Source source, CatalogTerm term) throws IOException, InterruptedException {
+        return source == Source.CACHE ? load(source) : live(new MoodleCatalogClient(term.moodleCategoryId), term);
     }
 
     Snapshot live(MoodleCatalogClient client) throws IOException, InterruptedException {
+        return live(client, new CatalogTerm(CatalogTerms.LEGACY_TERM, 2026, 1, 4));
+    }
+
+    Snapshot live(MoodleCatalogClient client, CatalogTerm term) throws IOException, InterruptedException {
         var records = new ArrayList<MoodleCourseRecord>();
         var parser = new MoodleCatalogParser();
         var seen = new HashSet<Long>();
@@ -51,15 +59,15 @@ class AdminCatalogSource {
             }
             if (page > 0) Thread.sleep(1000);
             String html = client.fetchPage(page);
-            if (page == 0) pages = MoodleCatalogCrawl.discoverPageCount(html);
+            if (page == 0) pages = MoodleCatalogCrawl.discoverPageCount(html, term.moodleCategoryId, term.heading());
             var document = Jsoup.parse(html);
             if (pages > 1 && document.select(".pagination .active[data-page-number=" + (page + 1) + "]").isEmpty()) {
                 throw new IOException("Unexpected Moodle page.");
             }
-            if (page == pages - 1 && MoodleCatalogCrawl.discoverPageCount(html) > pages) {
+            if (page == pages - 1 && MoodleCatalogCrawl.discoverPageCount(html, term.moodleCategoryId, term.heading()) > pages) {
                 throw new IOException("Catalog pagination changed during preview.");
             }
-            var parsed = parser.parse(html, page);
+            var parsed = parser.parse(html, page, term.moodleCategoryId, term.heading(), term.academicTerm);
             checkCardIds(parsed.sourceCards(), seen);
             if (page < pages - 1 && parsed.courseCount() != 20) throw new IOException("Incomplete Moodle page.");
             if (pages == 1 && parsed.courseCount() >= 20 && document.select(".pagination .active").isEmpty()) {
@@ -69,7 +77,7 @@ class AdminCatalogSource {
             skipped += parsed.skipped().size();
             records.addAll(parsed.records());
         }
-        return snapshot(Instant.now().toString(), pages, cards, skipped, records);
+        return snapshot(Instant.now().toString(), pages, cards, skipped, records, term.academicTerm);
     }
 
     private void checkCardIds(List<MoodleCatalogParser.SourceCard> cards, Set<Long> seen) throws IOException {
@@ -80,9 +88,9 @@ class AdminCatalogSource {
         }
     }
 
-    private Snapshot snapshot(String asOf, int pages, int cards, int skipped, List<MoodleCourseRecord> records)
+    private Snapshot snapshot(String asOf, int pages, int cards, int skipped, List<MoodleCourseRecord> records, String academicTerm)
             throws IOException {
-        var candidates = new MoodleImportMapper().map(records);
+        var candidates = new MoodleImportMapper().map(records, academicTerm);
         if (records.isEmpty()) throw new IOException("Catalog contained no usable records.");
         return new Snapshot(asOf, pages, cards, skipped, candidates);
     }

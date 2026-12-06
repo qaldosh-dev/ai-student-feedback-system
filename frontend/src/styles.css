@@ -121,7 +121,7 @@ h1 { font-size: clamp(30px, 3.5vw, 44px); font-weight: 650; line-height: 1.2; le
 .sample-note > span { width: 6px; height: 6px; flex-shrink: 0; background: var(--focus); border-radius: 50%; }
 
 .catalog-section { padding-top: 36px; scroll-margin-top: 24px; }
-.catalog-controls { margin-top: 24px; scroll-margin-top: 104px; }
+.catalog-controls { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .65rem; margin-top: 24px; scroll-margin-top: 104px; }
 .catalog-controls:focus { outline: none; }
 .catalog-controls:focus-visible > .catalog-views { outline: 2px solid var(--focus); outline-offset: 3px; }
 .catalog-filter-bar {
@@ -996,3 +996,5 @@ main { overflow-wrap: anywhere; }
   .student-actions .student-action-card, .area-actions .area-action-card { padding: 16px; }
   .rating-stars { gap: 2px; }
 }
+.catalog-term-filter { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5rem; font-weight: 600; }
+.catalog-term-filter select { background: var(--surface); color: var(--primary); border: 1px solid var(--border); border-radius: .55rem; padding: .45rem .65rem; }

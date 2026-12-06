@@ -11,6 +11,6 @@ interface MoodleCatalogJobs extends JpaRepository<MoodleCatalogJob, UUID> {
     <T> Optional<T> findFirstByOrderByStartedAtDesc(Class<T> projection);
     List<MoodleCatalogJob> findTop20ByStatusInOrderByFinishedAtDesc(Collection<MoodleCatalogJob.Status> statuses);
 
-    record Current(UUID id, String ownerEmail, AdminCatalogSource.Source source, MoodleCatalogJob.Status status,
+    record Current(UUID id, String ownerEmail, String academicTerm, AdminCatalogSource.Source source, MoodleCatalogJob.Status status,
                    java.time.Instant startedAt, UUID previewId, String failureMessage) { }
 }

@@ -56,19 +56,6 @@ test('no published terms shows an empty message without a term picker', () => {
   assert.match(html, /No published feedback yet for this course/);
   assert.doesNotMatch(html, /Academic term selection|Choose a term|Fall 2026/);
 });
-test('DevOps defense examples are labelled, separate and scoped to the requested teacher and course', () => {
-  const devOps = { ...data, teacherName: 'Adil Akhmetov', courseCode: 'INF 345', courseName: 'Fundamentals of DevOps' };
-  const html = render({ data: devOps });
-  assert.match(html, /Demo feedback for project defense/);
-  assert.match(html, /View 20 demo reviews/);
-  assert.match(html, /Excluded from course ratings and analytics/);
-  const demoSection = html.match(/<section class="public-feedback-demo"[\s\S]+?<\/section>/)?.[0] ?? '';
-  assert.equal((demoSection.match(/public-feedback-review/g) ?? []).length, 20);
-  assert.ok(html.indexOf(demoSection) < html.indexOf('Academic term selection'));
-  assert.equal((html.match(/Published:/g) ?? []).length, data.feedback.length);
-  assert.doesNotMatch(render({ data: { ...devOps, teacherName: 'Other Teacher' } }), /View 20 demo reviews/);
-  assert.doesNotMatch(render({ data: { ...devOps, courseCode: 'CSS 100' } }), /View 20 demo reviews/);
-});
 test('loading and safe errors hide previous feedback and retry reloads', () => {
   assert.match(render({ loading: true }), /Loading published feedback/);
   assert.doesNotMatch(render({ loading: true }), /Newer feedback|Alex Person/);

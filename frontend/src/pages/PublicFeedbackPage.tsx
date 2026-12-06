@@ -1,5 +1,4 @@
 import EmptyState from '../components/EmptyState';
-import DevOpsDemoFeedback from '../components/DevOpsDemoFeedback';
 import LoadingState from '../components/LoadingState';
 import PublishedReviewCard from '../components/PublishedReviewCard';
 import FeedbackContextLinks from '../components/FeedbackContextLinks';
@@ -69,7 +68,6 @@ export function PublicFeedbackContent({ data, browseReturn, feedbackOrigin, visi
   if (!data) return <p className="state-message">Feedback selection not found.</p>;
   return <>
     <FeedbackContextLinks context={data} browseReturn={browseReturn} visibleCourses={visibleCourses} visibleTeachers={visibleTeachers} />
-    <DevOpsDemoFeedback teacherName={data.teacherName} courseCode={data.courseCode} />
     <Link className="student-link-button public-feedback-primary" to={`/teachers/${data.teacherId}/courses/${data.courseId}/ratings/history`}
       state={{ browseReturn, feedbackOrigin, visibleCourses, visibleTeachers }}>
       <span aria-hidden="true">☆</span> Previous Ratings

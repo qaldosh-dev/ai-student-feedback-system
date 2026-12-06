@@ -62,7 +62,9 @@ test('DevOps defense examples are labelled, separate and scoped to the requested
   assert.match(html, /Demo feedback for project defense/);
   assert.match(html, /View 20 demo reviews/);
   assert.match(html, /Excluded from course ratings and analytics/);
-  assert.equal((html.split('devops-demo-heading')[2].match(/public-feedback-review/g) ?? []).length, 20);
+  const demoSection = html.match(/<section class="public-feedback-demo"[\s\S]+?<\/section>/)?.[0] ?? '';
+  assert.equal((demoSection.match(/public-feedback-review/g) ?? []).length, 20);
+  assert.ok(html.indexOf(demoSection) < html.indexOf('Academic term selection'));
   assert.equal((html.match(/Published:/g) ?? []).length, data.feedback.length);
   assert.doesNotMatch(render({ data: { ...devOps, teacherName: 'Other Teacher' } }), /View 20 demo reviews/);
   assert.doesNotMatch(render({ data: { ...devOps, courseCode: 'CSS 100' } }), /View 20 demo reviews/);

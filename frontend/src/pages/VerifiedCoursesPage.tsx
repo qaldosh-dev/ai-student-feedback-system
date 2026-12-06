@@ -32,8 +32,14 @@ function VerifiedCourses() {
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true); setError(''); setRows([]);
-    Promise.all([listVerifiedCourses(controller.signal), listReviewEligibilities(controller.signal), getOwnReviews(controller.signal)])
-      .then(([courses, targets, history]) => {
+    // The verified-courses request saves newly matched entries before eligibility can read them.
+    const verification = listVerifiedCourses(controller.signal).then(async courses => {
+      controller.signal.throwIfAborted();
+      const targets = await listReviewEligibilities(controller.signal);
+      return { courses, targets };
+    });
+    Promise.all([verification, getOwnReviews(controller.signal)])
+      .then(([{ courses, targets }, history]) => {
         if (controller.signal.aborted) return;
         setRows(courses);
         setEligible(targets);

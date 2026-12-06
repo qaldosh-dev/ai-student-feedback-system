@@ -112,13 +112,17 @@ function elements(node) {
   if (!node || typeof node !== 'object') return [];
   return [node, ...[node.props?.children].flat(Infinity).flatMap(elements)];
 }
-test('production target loader waits for both reads, fails closed, refreshes and ignores late account/target results', async () => {
-  const originalFetch = globalThis.fetch;
-  const runtime = await createServer({ root, server: { middlewareMode: true }, appType: 'custom', logLevel: 'silent', plugins: [{
+function createStudentEffectsRuntime() {
+  return createServer({ root, server: { middlewareMode: true }, appType: 'custom', logLevel: 'silent', plugins: [{
     name: 'student-effects', enforce: 'pre',
     transform(code, id) {
-      if (!id.replaceAll('\\', '/').endsWith('/pages/ReviewTargetPage.tsx')) return;
-      return code.replace("from 'react';", "from 'virtual:ux-hooks';").replace("from '../auth/AuthContext';", "from 'virtual:ux-auth';").replace("from 'react-router';", "from 'virtual:ux-router';");
+      const path = id.replaceAll('\\', '/');
+      if (!/\/pages\/(ReviewTargetPage|VerifiedCoursesPage)\.tsx$/.test(path)) return;
+      const withMocks = code.replace("from 'react';", "from 'virtual:ux-hooks';")
+        .replace("from '../auth/AuthContext';", "from 'virtual:ux-auth';");
+      return path.endsWith('/ReviewTargetPage.tsx')
+        ? withMocks.replace("from 'react-router';", "from 'virtual:ux-router';")
+        : withMocks;
     },
     resolveId(id) { if (id.startsWith('virtual:ux-')) return '\0' + id; },
     load(id) {
@@ -134,6 +138,11 @@ test('production target loader waits for both reads, fails closed, refreshes and
       `;
     },
   }] });
+}
+
+test('production target loader waits for both reads, fails closed, refreshes and ignores late account/target results', async () => {
+  const originalFetch = globalThis.fetch;
+  const runtime = await createStudentEffectsRuntime();
   const stops = [];
   try {
     const { default: Page, ReviewTargetSelection: Selection } = await runtime.ssrLoadModule('/src/pages/ReviewTargetPage.tsx');
@@ -173,6 +182,50 @@ test('production target loader waits for both reads, fails closed, refreshes and
   } finally {
     stops.forEach(stop => stop()); globalThis.fetch = originalFetch;
     for (const key of ['__uxHooks', '__uxAccount', '__uxQuery', '__uxExpired']) delete globalThis[key];
+    await runtime.close();
+  }
+});
+
+test('first Verified Courses visit matches new schedule entries before requesting review eligibility', async () => {
+  const originalFetch = globalThis.fetch;
+  const runtime = await createStudentEffectsRuntime();
+  let stop;
+  try {
+    const { default: Page, VerifiedCourseCards: Cards } = await runtime.ssrLoadModule('/src/pages/VerifiedCoursesPage.tsx');
+    const calls = new Map();
+    let matched = false;
+    const source = { ...target, verifiedCourseId: 1, uploadId: 2, sourceEntryId: 3, groupSection: '01-N' };
+    globalThis.fetch = url => {
+      if (url.endsWith('/review-eligibilities')) {
+        const eligibility = matched ? [target] : [];
+        return Promise.resolve({ ok: true, json: async () => eligibility });
+      }
+      return new Promise(resolve => calls.set(url, resolve));
+    };
+    const node = Page();
+    const state = { cursor: 0, values: [], effects: [], updates: 0 };
+    const run = () => {
+      state.cursor = 0; state.effects = []; globalThis.__uxHooks = state;
+      return node.type(node.props);
+    };
+    run();
+    stop = state.effects[0]();
+    const respond = data => ({ ok: true, json: async () => data });
+    calls.get('/api/student/reviews')(respond([]));
+    assert.equal(elements(run()).some(element => element.type === Cards), false);
+
+    matched = true;
+    calls.get('/api/student/verified-courses')(respond([source]));
+    await new Promise(resolve => setImmediate(resolve));
+
+    const cards = elements(run()).find(element => element.type === Cards);
+    assert.ok(cards);
+    const html = render(Cards, cards.props);
+    assert.match(html, /Leave Review/);
+    assert.doesNotMatch(html, /Review unavailable/);
+  } finally {
+    stop?.(); globalThis.fetch = originalFetch;
+    delete globalThis.__uxHooks;
     await runtime.close();
   }
 });

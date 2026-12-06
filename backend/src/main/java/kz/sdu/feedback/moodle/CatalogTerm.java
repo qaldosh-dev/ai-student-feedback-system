@@ -9,18 +9,19 @@ class CatalogTerm {
     @Version Long version;
     @Column(nullable = false) int startYear;
     @Column(nullable = false) int termNumber;
-    @Column(nullable = false) int moodleCategoryId;
     @Column(nullable = false) boolean imported;
+    @Column(nullable = false) boolean published;
     @Column(unique = true) Integer activeSlot;
 
     protected CatalogTerm() { }
 
-    CatalogTerm(String academicTerm, int startYear, int termNumber, int moodleCategoryId) {
+    CatalogTerm(String academicTerm, int startYear, int termNumber) {
         this.academicTerm = academicTerm;
         this.startYear = startYear;
         this.termNumber = termNumber;
-        this.moodleCategoryId = moodleCategoryId;
     }
+
+    boolean visible() { return published || imported; }
 
     String scheduleTerm() { return startYear + "-" + (startYear + 1) + " " + termNumber + " term"; }
 

@@ -23,13 +23,17 @@ interface Preview {
   id: string; source: Source; asOf: string | null; pages: number; cards: number;
   skippedCards: number; excludedRelationships: number; skippedCourseCodes: string[]; changes: Changes;
   academicTerm?: string;
+  skippedReasons?: string[];
 }
 
 interface HistoryEntry {
-  id: string; source: Source; status: 'APPLIED' | 'SUPERSEDED' | 'FAILED';
-  startedAt: string; finishedAt: string; summary: CatalogSummary | null; message: string | null;
+  id: string; source: Source; status: 'RUNNING' | 'READY' | 'APPLIED' | 'SUPERSEDED' | 'FAILED';
+  startedAt: string; finishedAt: string | null; summary: CatalogSummary | null; message: string | null;
   academicTerm: string;
 }
+
+interface HistoryPage { entries: HistoryEntry[]; hasNext: boolean }
+interface HistoryDetail { entry: HistoryEntry; preview: Preview | null; originalPreview: Preview | null }
 
 function Additions({ title, items }: { title: string; items: string[] }) {
   return items.length > 0
@@ -37,8 +41,8 @@ function Additions({ title, items }: { title: string; items: string[] }) {
     : null;
 }
 
-export function CatalogResult({ preview, applied, busy, onApply, onSkip, allowEmptyApply = false }: {
-  preview: Preview; applied: boolean; busy: boolean; onApply: () => void; onSkip: () => void;
+export function CatalogResult({ preview, applied, busy = false, onApply, onSkip, allowEmptyApply = false, readOnly = false }: {
+  preview: Preview; applied: boolean; busy?: boolean; onApply?: () => void; onSkip?: () => void; readOnly?: boolean;
   allowEmptyApply?: boolean;
 }) {
   const { changes } = preview;
@@ -46,12 +50,13 @@ export function CatalogResult({ preview, applied, busy, onApply, onSkip, allowEm
   const hasChanges = teachers.length + courses.length + offerings.length + nameChanges.length > 0;
   return <section className="admin-panel admin-catalog-results">
     <div className="admin-card-header">
-      <h2>{applied ? 'Catalog updated' : 'Update preview'}</h2>
+      <h2>{applied ? 'Catalog updated' : readOnly ? 'Saved preview' : 'Update preview'}</h2>
       <p className="admin-muted">{preview.academicTerm && `${preview.academicTerm} · `}{preview.source === 'CACHE' ? 'Saved snapshot' : 'Live Moodle'}{preview.asOf && ' · ' + new Date(preview.asOf).toLocaleString()}</p>
     </div>
     <p className="admin-muted">{preview.pages} pages · {preview.cards} course cards · {preview.skippedCards} skipped cards · {preview.excludedRelationships} excluded teacher–course relationships</p>
+    <Additions title="Skipped Moodle cards" items={preview.skippedReasons ?? []} />
     {preview.skippedCourseCodes.length > 0 && <p><strong>Courses skipped for this update</strong> · {preview.skippedCourseCodes.join(', ')}</p>}
-    <h3>{applied ? 'Added' : 'To add'}</h3>
+    <h3>{applied ? 'Added' : readOnly ? 'Proposed additions' : 'To add'}</h3>
     <dl className="admin-stats">
       <div><dt>Teachers</dt><dd>{teachers.length}</dd></div>
       <div><dt>Courses</dt><dd>{courses.length}</dd></div>
@@ -64,13 +69,85 @@ export function CatalogResult({ preview, applied, busy, onApply, onSkip, allowEm
     {nameChanges.length > 0 && <div><h3>Display name updates ({nameChanges.length})</h3><ul>
       {nameChanges.map(change => <li key={change.kind + change.key}>{change.kind} {change.key} · {change.before} → {change.after}</li>)}
     </ul></div>}
-    {summary.conflicts.length > 0 ? <div className="admin-notice" data-tone="warning" role="alert"><h3>Conflicts block this update</h3>
+    {summary.conflicts.length > 0 ? <div className="admin-notice" data-tone="warning"><h3>{readOnly ? 'Conflicts in this preview' : 'Conflicts block this update'}</h3>
       <ul>{summary.conflicts.map((conflict, i) => <li key={i}>{conflict}</li>)}</ul>
-      {changes.conflictingCourseCodes.length > 0 && <button className="account-button" disabled={busy} onClick={onSkip}>
+      {!readOnly && changes.conflictingCourseCodes.length > 0 && <button className="account-button" disabled={busy} onClick={onSkip}>
         Skip conflicting courses and preview again
       </button>}</div>
       : !hasChanges && !allowEmptyApply ? <p role="status">The catalog already matches the eligible source records.</p>
-      : !applied && <div><button className="account-button admin-primary" disabled={busy} onClick={onApply}>Apply changes</button></div>}
+      : !readOnly && !applied && <div><button className="account-button admin-primary" disabled={busy} onClick={onApply}>Apply changes</button></div>}
+  </section>;
+}
+
+const historyLabels = {
+  RUNNING: 'Checking', READY: 'Preview ready', APPLIED: 'Applied', SUPERSEDED: 'Superseded', FAILED: 'Failed',
+};
+
+function CatalogHistory({ revision }: { revision: string }) {
+  const { expireSession } = useAuth();
+  const [page, setPage] = useState(0);
+  const [history, setHistory] = useState<HistoryPage | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<HistoryDetail | null>(null);
+  const [error, setError] = useState('');
+  const [detailError, setDetailError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    catalogRequest<HistoryPage>(`history?page=${page}`).then(result => {
+      if (!cancelled) { setHistory(result); setError(''); }
+    }).catch((failure: unknown) => {
+      if (cancelled) return;
+      if (failure instanceof AccountSessionExpired) expireSession();
+      else setError('Could not load the catalog history.');
+    });
+    return () => { cancelled = true; };
+  }, [page, revision, expireSession]);
+
+  useEffect(() => {
+    if (!openId) return;
+    let cancelled = false;
+    catalogRequest<HistoryDetail>('history/' + openId).then(result => {
+      if (!cancelled) { setDetail(result); setDetailError(''); }
+    }).catch((failure: unknown) => {
+      if (cancelled) return;
+      if (failure instanceof AccountSessionExpired) expireSession();
+      else setDetailError('Could not load this catalog check.');
+    });
+    return () => { cancelled = true; };
+  }, [openId, revision, expireSession]);
+
+  function showPage(next: number) {
+    setPage(next); setHistory(null); setOpenId(null); setError('');
+  }
+
+  return <section className="admin-panel admin-catalog-history">
+    <h2>Catalog history</h2>
+    {error ? <p role="alert">{error}</p> : history?.entries.length ? <ul>{history.entries.map(entry => <li key={entry.id}>
+      <button type="button" className="account-button admin-history-entry" aria-expanded={openId === entry.id}
+        onClick={() => { setOpenId(openId === entry.id ? null : entry.id); setDetail(null); setDetailError(''); }}>
+        <strong>{entry.academicTerm}</strong> · {historyLabels[entry.status]} · {entry.source === 'LIVE' ? 'Live Moodle' : 'Saved snapshot'}
+        {' · '}<time dateTime={entry.startedAt}>{new Date(entry.startedAt).toLocaleString()}</time>
+        {entry.summary && <span className="admin-muted">{entry.status === 'APPLIED' ? 'Added' : 'Proposed'}{' '}
+          {entry.summary.teachersCreated} teachers · {entry.summary.coursesCreated} courses · {entry.summary.offeringsCreated} offerings</span>}
+      </button>
+      {openId === entry.id && <div className="admin-history-detail">
+        {detailError ? <p role="alert">{detailError}</p> : detail?.entry.id === entry.id ? <>
+          {detail.entry.finishedAt && <p>Finished <time dateTime={detail.entry.finishedAt}>{new Date(detail.entry.finishedAt).toLocaleString()}</time></p>}
+          {detail.entry.message && <p className="admin-notice" data-tone="error">{detail.entry.message}</p>}
+          {detail.preview ? <CatalogResult preview={detail.preview} applied={detail.entry.status === 'APPLIED'} readOnly />
+            : detail.entry.status === 'RUNNING' && <p>The check is still running.</p>}
+          {detail.originalPreview && <details><summary>Original preview before skipping courses</summary>
+            <CatalogResult preview={detail.originalPreview} applied={false} readOnly />
+          </details>}
+        </> : <p role="status">Loading check details…</p>}
+      </div>}
+    </li>)}</ul> : <p>{history ? 'No catalog checks yet.' : 'Loading history…'}</p>}
+    {(page > 0 || history?.hasNext) && <div className="admin-actions">
+      <button className="account-button" disabled={page === 0} onClick={() => showPage(page - 1)}>Newer checks</button>
+      <span>Page {page + 1}</span>
+      <button className="account-button" disabled={!history?.hasNext} onClick={() => showPage(page + 1)}>Older checks</button>
+    </div>}
   </section>;
 }
 
@@ -79,15 +156,11 @@ export default function AdminCatalogPage() {
   const { state, refresh, accept } = useCatalogStatus();
   const [terms, setTerms] = useState<CatalogTerm[]>([]);
   const [selectedTerm, setSelectedTerm] = useState('');
-  const [selectedSource, setSelectedSource] = useState<Source | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [history, setHistory] = useState<HistoryEntry[] | null>(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const [historyError, setHistoryError] = useState('');
   const term = terms.find(item => item.id === (selectedTerm || state?.academicTerm))
     ?? terms.find(item => item.active) ?? terms[0];
-  const source = term?.id === 'Fall 2026' ? selectedSource ?? state?.source ?? 'LIVE' : 'LIVE';
   const previewId = state?.previewId;
   const running = state?.status === 'RUNNING';
   const applied = state?.status === 'APPLIED';
@@ -123,7 +196,7 @@ export default function AdminCatalogPage() {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     const query = new URLSearchParams();
-    for (const name of ['startYear', 'termNumber', 'categoryId']) query.set(name, String(fields.get(name)));
+    for (const name of ['startYear', 'termNumber']) query.set(name, String(fields.get(name)));
     void changeTerm('terms?' + query, 'Adding the academic term…');
   }
 
@@ -140,19 +213,7 @@ export default function AdminCatalogPage() {
     return () => { cancelled = true; };
   }, [previewId, expireSession]);
 
-  useEffect(() => {
-    let cancelled = false;
-    catalogRequest<HistoryEntry[]>('history').then(result => {
-      if (!cancelled) { setHistory(result); setHistoryError(''); }
-    }).catch((failure: unknown) => {
-      if (cancelled) return;
-      if (failure instanceof AccountSessionExpired) expireSession();
-      else setHistoryError('Could not load the catalog history.');
-    });
-    return () => { cancelled = true; };
-  }, [state?.id, state?.status, expireSession]);
-
-  async function run(action: 'check' | 'skip' | 'apply') {
+  async function run(action: 'check' | 'skip' | 'apply', source: Source = 'LIVE') {
     if (busy || running || !term || (action !== 'check' && !currentPreview)) return;
     setError('');
     const message = {
@@ -179,50 +240,31 @@ export default function AdminCatalogPage() {
   }
 
   return <AdminPage title="Manage Teacher and Course Catalog" icon="catalog"
-    description="Select a Moodle source, review the changes, and apply the update to the catalog.">
+    description="Choose an academic term and check Moodle for catalog updates.">
     <section className="admin-panel">
       <div className="admin-source">
         <div className="section-search"><label htmlFor="catalog-term">Academic term</label>
           <select id="catalog-term" value={term?.id ?? ''} disabled={!term || !!busy || running}
-            onChange={event => { setSelectedTerm(event.target.value); setSelectedSource(null); setError(''); }}>
+            onChange={event => { setSelectedTerm(event.target.value); setError(''); }}>
             {!term && <option value="">Select a term</option>}
             {terms.map(item => <option key={item.id} value={item.id}>{item.label}{item.active ? ' · Current' : ''}</option>)}
           </select>
         </div>
-        {term?.imported && !term.active && <button type="button" className="account-button" disabled={!!busy || running}
+        {term && !term.active && <button type="button" className="account-button" disabled={!!busy || running}
           onClick={() => void changeTerm('terms/activate?' + new URLSearchParams({ term: term.id }), 'Switching the current term…')}>Make current term</button>}
+        <button className="account-button admin-primary" disabled={!term || !!busy || running} onClick={() => void run('check')}>Check for updates</button>
       </div>
-      {term && <details key={term.id}>
-        <summary>Moodle source · {term.moodleHeading}</summary>
-        <form className="admin-source" onSubmit={event => {
-          event.preventDefault();
-          const categoryId = String(new FormData(event.currentTarget).get('categoryId'));
-          void changeTerm('terms/source?' + new URLSearchParams({ term: term.id, categoryId }), 'Saving the Moodle source…');
-        }}>
-          <label>Moodle category ID <input type="number" name="categoryId" min="1" max="2147483647" key={term.categoryId} defaultValue={term.categoryId} required /></label>
-          <button className="account-button" disabled={!!busy || running}>Save source</button>
-        </form>
-      </details>}
       <details><summary>Add academic term</summary>
         <form className="admin-source" onSubmit={addTerm}>
           <label>Academic start year <input type="number" name="startYear" min="2000" max="2099" defaultValue={schoolYear} required /></label>
           <label>Term <select name="termNumber" defaultValue="2"><option value="1">Term 1</option><option value="2">Term 2</option></select></label>
-          <label>Moodle category ID <input type="number" name="categoryId" min="1" max="2147483647" required /></label>
           <button className="account-button" disabled={!!busy || running}>Add term</button>
         </form>
-        <p className="admin-muted">Copy the number after categoryid= from the public Moodle term page.</p>
       </details>
+      {term?.id === 'Fall 2026' && <details><summary>Offline snapshot</summary>
+        <button className="account-button" disabled={!!busy || running} onClick={() => void run('check', 'CACHE')}>Check saved snapshot</button>
+      </details>}
     </section>
-    <div className="admin-panel admin-source">
-      <div className="section-search"><label htmlFor="catalog-source">Catalog source</label>
-        <select id="catalog-source" disabled={!!busy || running} value={source}
-          onChange={e => { setSelectedSource(e.target.value as Source); setError(''); }}>
-          <option value="LIVE">Public SDU Moodle · live</option>
-          {term?.id === 'Fall 2026' && <option value="CACHE">Saved Moodle snapshot · offline</option>}
-        </select>
-      </div>
-      <button className="account-button admin-primary" disabled={!term || !!busy || running} onClick={() => void run('check')}>Check for updates</button>
-    </div>
     {busy && <p className="admin-notice" role="status">{busy}</p>}
     {running && <p className="admin-notice" role="status">The catalog check is running. You can leave this page and come back for the result.</p>}
     {state?.status === 'FAILED' && <p className="admin-notice" data-tone="error" role="alert">{state.message}</p>}
@@ -234,16 +276,6 @@ export default function AdminCatalogPage() {
     {currentPreview && <CatalogResult preview={currentPreview} applied={applied} busy={!!busy}
       allowEmptyApply={!term?.imported && currentPreview.changes.summary.offeringsReused > 0}
       onApply={() => void run('apply')} onSkip={() => void run('skip')} />}
-    <section className="admin-panel admin-catalog-history">
-      <h2>Catalog history</h2>
-      {historyError ? <p role="alert">{historyError}</p> : history?.length ? <ul>{history.map(entry => <li key={entry.id}>
-        <strong>{entry.status === 'APPLIED' ? 'Applied' : entry.status === 'SUPERSEDED' ? 'Superseded' : 'Failed'}</strong>
-        {' · '}{entry.source === 'LIVE' ? 'Live Moodle' : 'Saved snapshot'}
-        {' · '}{entry.academicTerm}
-        {' · '}<time dateTime={entry.finishedAt}>{new Date(entry.finishedAt).toLocaleString()}</time>
-        {entry.summary && <p>{entry.status === 'APPLIED' ? 'Added' : 'Proposed'} {entry.summary.teachersCreated} teachers · {entry.summary.coursesCreated} courses · {entry.summary.offeringsCreated} offerings</p>}
-        {entry.message && <p>{entry.message}</p>}
-      </li>)}</ul> : <p>{history ? 'No past checks yet.' : 'Loading history…'}</p>}
-    </section>
+    <CatalogHistory revision={`${state?.id ?? ''}:${state?.status ?? ''}:${state?.previewId ?? ''}`} />
   </AdminPage>;
 }

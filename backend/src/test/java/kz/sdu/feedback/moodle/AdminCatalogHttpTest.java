@@ -56,7 +56,7 @@ class AdminCatalogHttpTest {
     }
 
     @Test void opensNewTermWithoutReplacingHistoryAndUpdatesTheSameTermIdempotently() throws Exception {
-        var fall = new CatalogTerm("Fall 2026", 2026, 1, 4);
+        var fall = new CatalogTerm("Fall 2026", 2026, 1);
         fall.imported = true;
         fall.activeSlot = 1;
         terms.saveAndFlush(fall);
@@ -65,14 +65,23 @@ class AdminCatalogHttpTest {
         var previousOffering = offerings.saveAndFlush(new kz.sdu.feedback.offering.entity.CourseOffering(previousTeacher, course, "Fall 2026", null, 101L));
 
         String term = "2026-2027 2 term";
-        String create = "/api/admin/catalog/terms?startYear=2026&termNumber=2&categoryId=7";
+        String create = "/api/admin/catalog/terms?startYear=2026&termNumber=2";
         String activate = "/api/admin/catalog/terms/activate";
         var admin = user("admin").roles("ADMIN");
         mvc.perform(post(create).with(csrf()).with(user("student").roles("STUDENT"))).andExpect(status().isForbidden());
         mvc.perform(post(create).with(admin)).andExpect(status().isForbidden());
-        mvc.perform(post(create).with(admin).with(csrf())).andExpect(status().isCreated());
-        mvc.perform(post(activate).param("term", term).with(admin).with(csrf())).andExpect(status().isConflict());
+        mvc.perform(post(create).with(admin).with(csrf())).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.categoryId").doesNotExist());
         mvc.perform(get("/api/catalog/terms")).andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(post(activate).param("term", term).with(admin).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.active").value(true))
+                .andExpect(jsonPath("$.imported").value(false));
+        mvc.perform(get("/api/catalog/terms")).andExpect(jsonPath("$[0].active").value(true))
+                .andExpect(jsonPath("$.length()").value(2));
+        mvc.perform(get("/api/teachers")).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/api/courses")).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/api/teachers").param("term", "Fall 2026"))
+                .andExpect(jsonPath("$[0].name").value("Previous Teacher"));
         mvc.perform(post(CHECK).param("term", term).with(admin).with(csrf())).andExpect(status().isBadRequest());
 
         var candidates = new MoodleImportMapper().map(List.of(new MoodleCourseRecord(
@@ -98,6 +107,20 @@ class AdminCatalogHttpTest {
         assertEquals(2, offerings.count());
         assertEquals("Fall 2026", offerings.findById(previousOffering.getId()).orElseThrow().getSemester());
     }
+
+    @Test void evenAnEmptyPublishedTermRemainsVisibleWhenAnotherTermBecomesCurrent() throws Exception {
+        var admin = user("admin").roles("ADMIN");
+        for (int term : List.of(1, 2)) {
+            mvc.perform(post("/api/admin/catalog/terms").param("startYear", "2027")
+                    .param("termNumber", Integer.toString(term)).with(admin).with(csrf())).andExpect(status().isCreated());
+            mvc.perform(post("/api/admin/catalog/terms/activate").param("term", "2027-2028 " + term + " term")
+                    .with(admin).with(csrf())).andExpect(status().isOk());
+        }
+        mvc.perform(get("/api/catalog/terms")).andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[1].active").value(false));
+        mvc.perform(get("/api/courses").param("term", "2027-2028 1 term")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+    }
     private static final String CHECK = "/api/admin/catalog/preview?from=CACHE";
     private static final String APPLY = "/api/admin/catalog/apply/";
     private static final String SKIP = "/api/admin/catalog/skip-conflicts/";
@@ -110,7 +133,7 @@ class AdminCatalogHttpTest {
             }
             mvc.perform(post(path).with(user("admin").roles("ADMIN"))).andExpect(status().isForbidden());
         }
-        for (String path : List.of("/api/admin/catalog/state", "/api/admin/catalog/history",
+        for (String path : List.of("/api/admin/catalog/state", "/api/admin/catalog/history", "/api/admin/catalog/history/" + UUID.randomUUID(),
                 "/api/admin/catalog/preview/" + UUID.randomUUID())) {
             mvc.perform(get(path)).andExpect(status().isUnauthorized());
             mvc.perform(get(path).with(user("student").roles("STUDENT"))).andExpect(status().isForbidden());
@@ -153,6 +176,10 @@ class AdminCatalogHttpTest {
         String filteredId = json.readTree(filtered.getResponse().getContentAsString()).get("id").asString();
         mvc.perform(post(APPLY + filteredId).session(session).with(admin).with(csrf()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.summary.offeringsCreated").value(1));
+        mvc.perform(get("/api/admin/catalog/history/" + jobs.findFirstByOrderByStartedAtDesc().orElseThrow().id).with(admin))
+                .andExpect(jsonPath("$.entry.status").value("APPLIED"))
+                .andExpect(jsonPath("$.originalPreview.changes.conflictingCourseCodes.length()").value(2))
+                .andExpect(jsonPath("$.preview.skippedCourseCodes.length()").value(2));
         assertEquals(beforeTeachers + 1, teachers.count());
         assertEquals(beforeCourses + 1, courses.count());
         assertEquals("Statistics", courses.findAll().stream().filter(course -> course.getCode().equals("SDS 204"))
@@ -190,8 +217,8 @@ class AdminCatalogHttpTest {
         mvc.perform(post(path).session(session).with(user("admin").roles("ADMIN")).with(csrf()))
                 .andExpect(status().isConflict());
         mvc.perform(get("/api/admin/catalog/history").with(user("admin").roles("ADMIN")))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("APPLIED"))
-                .andExpect(jsonPath("$[0].summary.offeringsCreated").value(1));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.entries[0].status").value("APPLIED"))
+                .andExpect(jsonPath("$.entries[0].summary.offeringsCreated").value(1));
         check(CHECK, "admin")
                 .andExpect(jsonPath("$.changes.summary.offeringsCreated").value(0));
     }
@@ -199,7 +226,12 @@ class AdminCatalogHttpTest {
     @Test void failedSourceDoesNotCreateUsablePreviewOrExposeFilesystemDetails() throws Exception {
         when(source.load(AdminCatalogSource.Source.CACHE)).thenThrow(new IOException("private-path"));
         start(CHECK, "admin");
-        assertFalse(awaitStatus("FAILED").get("message").asString().contains("private-path"));
+        var failed = awaitStatus("FAILED");
+        assertFalse(failed.get("message").asString().contains("private-path"));
+        mvc.perform(get("/api/admin/catalog/history/" + failed.get("id").asString()).with(user("admin").roles("ADMIN")))
+                .andExpect(jsonPath("$.entry.status").value("FAILED"))
+                .andExpect(jsonPath("$.entry.message").value(failed.get("message").asString()))
+                .andExpect(jsonPath("$.preview").doesNotExist());
     }
 
     @Test void liveConnectionTimeoutHasItsOwnMessage() throws Exception {
@@ -225,13 +257,51 @@ class AdminCatalogHttpTest {
         } finally {
             release.countDown();
         }
-        String previous = awaitStatus("READY").get("previewId").asString();
+        var ready = awaitStatus("READY");
+        String previous = ready.get("previewId").asString();
         check(CHECK, "admin").andExpect(status().isOk());
         mvc.perform(post(APPLY + previous).with(user("admin").roles("ADMIN")).with(csrf()))
                 .andExpect(status().isConflict());
         mvc.perform(get("/api/admin/catalog/history").with(user("admin").roles("ADMIN")))
-                .andExpect(jsonPath("$[0].status").value("SUPERSEDED"));
+                .andExpect(jsonPath("$.entries[0].status").value("READY"))
+                .andExpect(jsonPath("$.entries[1].status").value("SUPERSEDED"));
+        mvc.perform(get("/api/admin/catalog/history/" + ready.get("id").asString()).with(user("admin").roles("ADMIN")))
+                .andExpect(jsonPath("$.entry.status").value("SUPERSEDED"))
+                .andExpect(jsonPath("$.preview.id").value(previous))
+                .andExpect(jsonPath("$.preview.changes.courses[0]").value(org.hamcrest.Matchers.containsString("CSS 777")));
         assertEquals(0, teachers.count());
+    }
+
+    @Test void olderHistoryPagesKeepFailuresAccessible() throws Exception {
+        for (int i = 0; i < 22; i++) {
+            var job = new MoodleCatalogJob("admin", AdminCatalogSource.Source.LIVE, Instant.now().minusSeconds(i), "Fall 2026");
+            job.fail("Moodle was unavailable.", job.startedAt.plusSeconds(1));
+            jobs.save(job);
+        }
+        var admin = user("admin").roles("ADMIN");
+        mvc.perform(get("/api/admin/catalog/history").with(admin))
+                .andExpect(jsonPath("$.entries.length()").value(20)).andExpect(jsonPath("$.hasNext").value(true));
+        mvc.perform(get("/api/admin/catalog/history").param("page", "1").with(admin))
+                .andExpect(jsonPath("$.entries.length()").value(2)).andExpect(jsonPath("$.hasNext").value(false));
+        mvc.perform(get("/api/admin/catalog/history").param("page", "-1").with(admin)).andExpect(status().isBadRequest());
+    }
+
+    @Test void staleApplyKeepsTheReviewedPreviewAndFailureInHistory() throws Exception {
+        var candidates = new MoodleImportMapper().map(List.of(record(35, 1, "CSS 777", "Example title")));
+        when(source.load(AdminCatalogSource.Source.CACHE))
+                .thenReturn(new AdminCatalogSource.Snapshot(null, 1, 1, 0, candidates));
+        start(CHECK, "admin");
+        var ready = awaitStatus("READY");
+        courses.saveAndFlush(new Course("CSS 777", "Changed while checking"));
+        var admin = user("admin").roles("ADMIN");
+        String path = APPLY + ready.get("previewId").asString();
+        mvc.perform(post(path).with(admin).with(csrf())).andExpect(status().isConflict());
+        mvc.perform(get("/api/admin/catalog/history/" + ready.get("id").asString()).with(admin))
+                .andExpect(jsonPath("$.entry.status").value("FAILED"))
+                .andExpect(jsonPath("$.entry.message").value(org.hamcrest.Matchers.containsString("catalog changed")))
+                .andExpect(jsonPath("$.preview.changes.courses[0]").value(org.hamcrest.Matchers.containsString("CSS 777")));
+        assertEquals(0, offerings.count());
+        mvc.perform(post(path).with(admin).with(csrf())).andExpect(status().isConflict());
     }
 
     private void start(String path, String owner) throws Exception {

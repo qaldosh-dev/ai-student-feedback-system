@@ -30,17 +30,13 @@ public class AdminCatalogController {
 
     @PostMapping("/terms")
     @ResponseStatus(HttpStatus.CREATED)
-    CatalogTerms.Term createTerm(@RequestParam int startYear, @RequestParam int termNumber, @RequestParam int categoryId) {
-        return terms.create(startYear, termNumber, categoryId);
+    CatalogTerms.Term createTerm(@RequestParam int startYear, @RequestParam int termNumber) {
+        return terms.create(startYear, termNumber);
     }
 
     @PostMapping("/terms/activate")
     CatalogTerms.Term activateTerm(@RequestParam String term) { return terms.activate(term); }
 
-    @PostMapping("/terms/source")
-    CatalogTerms.Term updateSource(@RequestParam String term, @RequestParam int categoryId) {
-        return terms.updateSource(term, categoryId);
-    }
 
     @GetMapping("/state")
     ResponseEntity<AdminCatalogService.State> state(Principal admin) {
@@ -54,7 +50,10 @@ public class AdminCatalogController {
     }
 
     @GetMapping("/history")
-    List<AdminCatalogService.HistoryEntry> history() { return catalog.history(); }
+    AdminCatalogService.HistoryPage history(@RequestParam(defaultValue = "0") int page) { return catalog.history(page); }
+
+    @GetMapping("/history/{jobId}")
+    AdminCatalogService.HistoryDetail historyDetail(@PathVariable UUID jobId) { return catalog.historyDetail(jobId); }
 
     @PostMapping("/skip-conflicts/{previewId}")
     AdminCatalogService.Preview skipConflicts(@PathVariable UUID previewId, Principal admin) {

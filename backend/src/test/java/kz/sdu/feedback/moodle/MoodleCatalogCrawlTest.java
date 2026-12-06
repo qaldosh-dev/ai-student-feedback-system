@@ -67,13 +67,29 @@ class MoodleCatalogCrawlTest {
     @Test void newTermRequiresTheMatchingMoodleHeadingAndCategory() throws Exception {
         var source = new AdminCatalogSource(directory.toString());
         var client = org.mockito.Mockito.mock(MoodleCatalogClient.class);
-        var term = new CatalogTerm("2026-2027 2 term", 2026, 2, 7);
+        var term = new CatalogTerm("2026-2027 2 term", 2026, 2);
         String old = page(10).replace("page=1", "page=0");
         String next = old.replace("Fall 2026 (2026-2027)", "Spring 2027 (2026-2027)")
                 .replace("categoryid=4", "categoryid=7").replace("category-browse-4", "category-browse-7");
         org.mockito.Mockito.when(client.fetchPage(0)).thenReturn(old, next);
-        assertThrows(IllegalArgumentException.class, () -> source.live(client, term));
-        assertEquals("2026-2027 2 term", source.live(client, term).candidates().offerings().getFirst().semester());
+        assertThrows(IllegalArgumentException.class, () -> source.live(client, term, 7));
+        assertEquals("2026-2027 2 term", source.live(client, term, 7).candidates().offerings().getFirst().semester());
+    }
+
+    @Test void discoversTheTermAutomaticallyAndRejectsMissingOrAmbiguousSections() throws Exception {
+        var source = new AdminCatalogSource(directory.toString());
+        var index = org.mockito.Mockito.mock(MoodleCatalogClient.class);
+        var term = new CatalogTerm("2026-2027 2 term", 2026, 2);
+        String oldLink = "<a href='/course/index.php?categoryid=4'>Fall 2026 (2026-2027)</a>";
+        String newLink = "<option value='/course/index.php?categoryid=7'>Spring 2027 (2026-2027)</option>";
+        String unrelatedHost = "<a href='https://example.invalid/course/index.php?categoryid=9'>Spring 2027 (2026-2027)</a>";
+        org.mockito.Mockito.when(index.fetchPage(0)).thenReturn(oldLink + newLink + unrelatedHost,
+                oldLink, oldLink, oldLink + newLink + newLink.replace("id=7", "id=8"));
+        org.mockito.Mockito.when(index.fetchDirectory()).thenReturn(newLink, oldLink);
+        assertEquals(7, source.discoverCategory(index, term));
+        assertEquals(7, source.discoverCategory(index, term));
+        assertThrows(AdminCatalogSource.TermCategoryUnavailable.class, () -> source.discoverCategory(index, term));
+        assertThrows(AdminCatalogSource.TermCategoryUnavailable.class, () -> source.discoverCategory(index, term));
     }
 
     private String page(long id) {

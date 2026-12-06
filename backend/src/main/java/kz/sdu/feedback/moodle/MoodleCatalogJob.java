@@ -22,6 +22,8 @@ class MoodleCatalogJob {
     @Column(unique = true) Integer activeSlot;
     UUID previewId;
     @Column(columnDefinition = "text") String previewJson;
+    @Column(columnDefinition = "text") String originalPreviewJson;
+    @Column(columnDefinition = "text") String summaryJson;
     @Column(columnDefinition = "text") String candidatesJson;
     @Column(columnDefinition = "text") String failureMessage;
 

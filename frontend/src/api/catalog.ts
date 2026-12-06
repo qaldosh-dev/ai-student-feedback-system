@@ -36,8 +36,6 @@ export interface CourseDetails {
 export interface CatalogTerm {
   id: string;
   label: string;
-  categoryId: number;
-  moodleHeading: string;
   imported: boolean;
   active: boolean;
 }

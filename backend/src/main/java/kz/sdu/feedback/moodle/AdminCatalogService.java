@@ -5,7 +5,6 @@ import java.io.IOException;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -16,6 +15,7 @@ import java.util.function.Consumer;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -80,11 +80,12 @@ class AdminCatalogService {
 
     private void check(UUID id, AdminCatalogSource.Source from, CatalogTerm term) {
         try {
-            var snapshot = CatalogTerms.LEGACY_TERM.equals(term.academicTerm) && term.moodleCategoryId == 4
+            var snapshot = CatalogTerms.LEGACY_TERM.equals(term.academicTerm)
                     ? source.load(from) : source.load(from, term);
             var candidates = snapshot.candidates();
             var preview = new Preview(UUID.randomUUID(), from, snapshot.asOf(), snapshot.pages(), snapshot.cards(),
-                    snapshot.skippedCards(), candidates.reviews().size(), List.of(), importer.previewChanges(candidates), term.academicTerm);
+                    snapshot.skippedCards(), candidates.reviews().size(), List.of(), importer.previewChanges(candidates),
+                    term.academicTerm, snapshot.skippedReasons());
             completeCheck(id, job -> {
                 savePreview(job, preview, candidates);
                 job.ready(Instant.now());
@@ -95,8 +96,10 @@ class AdminCatalogService {
         } catch (IOException | IllegalArgumentException invalid) {
             String message = from == AdminCatalogSource.Source.CACHE
                     ? "A complete saved Fall 2026 catalog is unavailable. Choose live Moodle or configure a saved snapshot."
-                    : "Could not read the complete Moodle catalog. Check the category ID and confirm that Moodle displays " + term.heading() + ".";
-            if (from == AdminCatalogSource.Source.LIVE
+                    : "Could not read the complete Moodle catalog for " + term.scheduleTerm() + ". Check again later.";
+            if (invalid instanceof AdminCatalogSource.TermCategoryUnavailable) {
+                message = invalid.getMessage();
+            } else if (from == AdminCatalogSource.Source.LIVE
                     && (invalid instanceof HttpTimeoutException || invalid.getCause() instanceof HttpTimeoutException)) {
                 message = "The connection to public SDU Moodle timed out. Try again when the site is reachable.";
             }
@@ -140,7 +143,9 @@ class AdminCatalogService {
                 var candidates = original.withoutCourses(Set.copyOf(codes));
                 int excluded = previous.excludedRelationships() + original.offerings().size() - candidates.offerings().size();
                 var preview = new Preview(UUID.randomUUID(), previous.source(), previous.asOf(), previous.pages(),
-                        previous.cards(), previous.skippedCards(), excluded, List.copyOf(skipped), importer.previewChanges(candidates), job.academicTerm);
+                        previous.cards(), previous.skippedCards(), excluded, List.copyOf(skipped), importer.previewChanges(candidates),
+                        job.academicTerm, previous.skippedReasons());
+                if (job.originalPreviewJson == null) job.originalPreviewJson = job.previewJson;
                 savePreview(job, preview, candidates);
                 return preview;
             });
@@ -167,14 +172,55 @@ class AdminCatalogService {
                 return result;
             });
         } catch (MoodleCatalogImportService.StalePreview | ConcurrencyFailureException stale) {
-            throw conflict("The catalog changed. Check for updates again.");
+            String message = "The catalog changed while applying this preview. Check for updates again.";
+            recordApplyFailure(previewId, owner, message);
+            throw conflict(message);
+        } catch (ResponseStatusException rejected) {
+            throw rejected;
+        } catch (RuntimeException failure) {
+            log.error("Applying Moodle catalog changes failed", failure);
+            String message = "Could not apply this preview. Check for updates again.";
+            recordApplyFailure(previewId, owner, message);
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, message);
         }
     }
 
-    List<HistoryEntry> history() {
-        return jobs.findTop20ByStatusInOrderByFinishedAtDesc(EnumSet.of(APPLIED, SUPERSEDED, FAILED)).stream()
-                .map(job -> new HistoryEntry(job.id, job.source, job.status, job.startedAt, job.finishedAt,
-                        job.previewJson == null ? null : readPreview(job).changes().summary(), job.failureMessage, job.academicTerm)).toList();
+    private void recordApplyFailure(UUID previewId, String owner, String message) {
+        try {
+            transaction.executeWithoutResult(status -> jobs.findFirstByOrderByStartedAtDesc()
+                    .filter(job -> job.status == READY && owner.equals(job.ownerEmail) && previewId.equals(job.previewId))
+                    .ifPresent(job -> {
+                        job.fail(message, Instant.now());
+                        job.candidatesJson = null;
+                    }));
+        } catch (RuntimeException failure) {
+            log.warn("Could not update Moodle history after an apply failure", failure);
+        }
+    }
+
+    HistoryPage history(int page) {
+        if (page < 0 || page > Integer.MAX_VALUE / 20) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid history page.");
+        }
+        var entries = jobs.findAllByOrderByStartedAtDescIdDesc(PageRequest.of(page, 20), MoodleCatalogJobs.HistoryRow.class);
+        return new HistoryPage(entries.stream().map(this::historyEntry).toList(), entries.hasNext());
+    }
+
+    HistoryDetail historyDetail(UUID jobId) {
+        var job = jobs.findById(jobId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Catalog check not found."));
+        var preview = readPreview(job);
+        var original = job.originalPreviewJson == null ? null : json.readValue(job.originalPreviewJson, Preview.class);
+        var row = new MoodleCatalogJobs.HistoryRow(job.id, job.source, job.status, job.startedAt, job.finishedAt,
+                job.summaryJson, job.failureMessage, job.academicTerm);
+        return new HistoryDetail(historyEntry(row), preview, original);
+    }
+
+    private HistoryEntry historyEntry(MoodleCatalogJobs.HistoryRow row) {
+        boolean interrupted = overdue(row.status(), row.startedAt(), Instant.now());
+        var summary = row.summaryJson() == null ? null : json.readValue(row.summaryJson(), MoodleCatalogImportService.Summary.class);
+        return new HistoryEntry(row.id(), row.source(), interrupted ? FAILED : row.status(), row.startedAt(),
+                interrupted ? row.startedAt().plus(CHECK_LIMIT) : row.finishedAt(), summary,
+                interrupted ? INTERRUPTED : row.failureMessage(), row.academicTerm());
     }
 
     private MoodleCatalogJob requireLatest(UUID id, String owner, boolean allowApplied) {
@@ -187,10 +233,11 @@ class AdminCatalogService {
     private void savePreview(MoodleCatalogJob job, Preview preview, MoodleImportMapper.Result candidates) {
         job.previewId = preview.id();
         job.previewJson = json.writeValueAsString(preview);
+        job.summaryJson = json.writeValueAsString(preview.changes().summary());
         job.candidatesJson = json.writeValueAsString(candidates);
     }
 
-    private Preview readPreview(MoodleCatalogJob job) { return json.readValue(job.previewJson, Preview.class); }
+    private Preview readPreview(MoodleCatalogJob job) { return job.previewJson == null ? null : json.readValue(job.previewJson, Preview.class); }
     private MoodleImportMapper.Result readCandidates(MoodleCatalogJob job) {
         return json.readValue(job.candidatesJson, MoodleImportMapper.Result.class);
     }
@@ -203,7 +250,12 @@ class AdminCatalogService {
 
     record State(UUID id, AdminCatalogSource.Source source, MoodleCatalogJob.Status status, UUID previewId, String message, String academicTerm) { }
     record Preview(UUID id, AdminCatalogSource.Source source, String asOf, int pages, int cards, int skippedCards,
-                   int excludedRelationships, List<String> skippedCourseCodes, MoodleCatalogImportService.Changes changes, String academicTerm) { }
+                   int excludedRelationships, List<String> skippedCourseCodes, MoodleCatalogImportService.Changes changes,
+                   String academicTerm, List<String> skippedReasons) {
+        Preview { skippedReasons = skippedReasons == null ? List.of() : List.copyOf(skippedReasons); }
+    }
     record HistoryEntry(UUID id, AdminCatalogSource.Source source, MoodleCatalogJob.Status status, Instant startedAt,
                         Instant finishedAt, MoodleCatalogImportService.Summary summary, String message, String academicTerm) { }
+    record HistoryPage(List<HistoryEntry> entries, boolean hasNext) { }
+    record HistoryDetail(HistoryEntry entry, Preview preview, Preview originalPreview) { }
 }

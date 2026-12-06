@@ -32,7 +32,14 @@ public class MoodleCatalogClient {
         if (page < 0) {
             throw new IllegalArgumentException("Page number must be non-negative.");
         }
-        URI url = URI.create(category + "&browse=courses&perpage=20&page=" + page);
+        return fetch(URI.create(category + "&browse=courses&perpage=20&page=" + page));
+    }
+
+    String fetchDirectory() throws IOException, InterruptedException {
+        return fetch(URI.create("https://moodle.sdu.edu.kz/course/index.php?lang=ru"));
+    }
+
+    private String fetch(URI url) throws IOException, InterruptedException {
         // No CookieHandler, authentication, redirects or retries.
         try (var client = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
@@ -53,11 +60,11 @@ public class MoodleCatalogClient {
             }
             return response.body();
         } catch (IOException exception) {
-            throw new IOException("Moodle page " + page + " failed (" + url + "): "
+            throw new IOException("Moodle page failed (" + url + "): "
                     + exception.getMessage(), exception);
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
-            throw new InterruptedException("Moodle page " + page + " was interrupted.");
+            throw new InterruptedException("Moodle page was interrupted.");
         }
     }
 

@@ -1,4 +1,5 @@
 import EmptyState from '../components/EmptyState';
+import DevOpsDemoFeedback from '../components/DevOpsDemoFeedback';
 import LoadingState from '../components/LoadingState';
 import PublishedReviewCard from '../components/PublishedReviewCard';
 import FeedbackContextLinks from '../components/FeedbackContextLinks';
@@ -100,5 +101,6 @@ export function PublicFeedbackContent({ data, browseReturn, feedbackOrigin, visi
           {data.feedback.map((feedback, index) => <PublishedReviewCard key={index} {...feedback} />)}
         </ul>}
     </>}
+    <DevOpsDemoFeedback teacherName={data.teacherName} courseCode={data.courseCode} />
   </>;
 }

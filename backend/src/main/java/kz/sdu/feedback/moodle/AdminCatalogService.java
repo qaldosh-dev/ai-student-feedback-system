@@ -159,6 +159,9 @@ class AdminCatalogService {
             return transaction.execute(status -> {
                 var job = requireLatest(previewId, owner, false);
                 var preview = readPreview(job);
+                if (CatalogTerms.DEMO_TERM.equals(job.academicTerm)) {
+                    throw conflict("The test semester is for preview only.");
+                }
                 if (!preview.changes().summary().conflicts().isEmpty()) {
                     throw conflict("Resolve the catalog conflicts before applying changes.");
                 }

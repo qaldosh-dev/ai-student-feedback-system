@@ -55,6 +55,27 @@ class AdminCatalogHttpTest {
         teachers.deleteAll();
     }
 
+    @Test void testSemesterPreviewsLiveDataWithoutChangingTheCatalog() throws Exception {
+        var term = CatalogTerms.DEMO_TERM;
+        var admin = user("admin").roles("ADMIN");
+        var candidates = new MoodleImportMapper().map(List.of(new MoodleCourseRecord(
+                "Demo Teacher", "CSS 901", "Demo Course", term, 101L, 0, "CSS 901 Demo Course", 502L)), term);
+        when(source.load(eq(AdminCatalogSource.Source.LIVE), argThat(value ->
+                value != null && term.equals(value.academicTerm) && "Fall 2026 (2026-2027)".equals(value.heading()))))
+                .thenReturn(new AdminCatalogSource.Snapshot(null, 1, 1, 0, candidates));
+        mvc.perform(get("/api/catalog/terms")).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/api/admin/catalog/terms").with(admin)).andExpect(jsonPath("$[0].id").value(term));
+        var preview = check("/api/admin/catalog/preview?from=LIVE&term=Test%20semester", "admin")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.academicTerm").value(term))
+                .andExpect(jsonPath("$.changes.summary.offeringsCreated").value(1)).andReturn();
+        var id = json.readTree(preview.getResponse().getContentAsString()).get("id").asString();
+        mvc.perform(post(APPLY + id).with(admin).with(csrf())).andExpect(status().isConflict());
+        mvc.perform(post("/api/admin/catalog/terms/activate").param("term", term).with(admin).with(csrf()))
+                .andExpect(status().isNotFound());
+        assertEquals(0, offerings.count());
+        assertEquals(0, terms.count());
+    }
+
     @Test void opensNewTermWithoutReplacingHistoryAndUpdatesTheSameTermIdempotently() throws Exception {
         var fall = new CatalogTerm("Fall 2026", 2026, 1);
         fall.imported = true;

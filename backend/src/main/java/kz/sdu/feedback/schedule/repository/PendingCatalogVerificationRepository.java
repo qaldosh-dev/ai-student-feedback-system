@@ -20,6 +20,23 @@ public interface PendingCatalogVerificationRepository extends JpaRepository<Pend
     @Query("select p.sourceEntry.scheduleUpload.id from PendingCatalogVerification p where p.id = :id")
     Optional<Long> findUploadId(Long id);
 
+    interface MatchingEntry {
+        Long getId();
+        Long getUploadId();
+    }
+
+    @Query("""
+            select p.id as id, e.scheduleUpload.id as uploadId
+            from PendingCatalogVerification p join p.sourceEntry e
+            where e.scheduleUpload.status = :status and exists (
+                select a.id from ExtractedScheduleEntry a where a.id = :sourceId
+                and a.courseCode = e.courseCode and a.courseName = e.courseName
+                and a.teacherName = e.teacherName and a.academicTerm = e.academicTerm
+                and a.groupSection = e.groupSection)
+            order by e.scheduleUpload.id, p.id
+            """)
+    List<MatchingEntry> findMatching(Long sourceId, ScheduleUpload.Status status);
+
     @Modifying
     @Query("delete from PendingCatalogVerification p where p.sourceEntry.id in "
             + "(select e.id from ExtractedScheduleEntry e where e.scheduleUpload.id = :uploadId)")

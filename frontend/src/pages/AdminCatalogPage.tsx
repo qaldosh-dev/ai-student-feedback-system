@@ -7,6 +7,8 @@ import type { Source } from '../components/AdminCatalogStatus';
 import type { CatalogTerm } from '../api/catalog';
 import type { FormEvent } from 'react';
 
+const DEMO_TERM = 'Test semester';
+
 interface CatalogSummary {
   teachersCreated: number; coursesCreated: number; offeringsCreated: number;
   teachersReused: number; coursesReused: number; offeringsReused: number; conflicts: string[];
@@ -75,7 +77,7 @@ export function CatalogResult({ preview, applied, busy = false, onApply, onSkip,
         Skip conflicting courses and preview again
       </button>}</div>
       : !hasChanges && !allowEmptyApply ? <p role="status">The catalog already matches the eligible source records.</p>
-      : !readOnly && !applied && <div><button className="account-button admin-primary" disabled={busy} onClick={onApply}>Apply changes</button></div>}
+      : !readOnly && !applied && preview.academicTerm !== DEMO_TERM && <div><button className="account-button admin-primary" disabled={busy} onClick={onApply}>Apply changes</button></div>}
   </section>;
 }
 
@@ -250,10 +252,11 @@ export default function AdminCatalogPage() {
             {terms.map(item => <option key={item.id} value={item.id}>{item.label}{item.active ? ' · Current' : ''}</option>)}
           </select>
         </div>
-        {term && !term.active && <button type="button" className="account-button" disabled={!!busy || running}
+        {term && !term.active && term.id !== DEMO_TERM && <button type="button" className="account-button" disabled={!!busy || running}
           onClick={() => void changeTerm('terms/activate?' + new URLSearchParams({ term: term.id }), 'Switching the current term…')}>Make current term</button>}
         <button className="account-button admin-primary" disabled={!term || !!busy || running} onClick={() => void run('check')}>Check for updates</button>
       </div>
+      {term?.id === DEMO_TERM && <p className="admin-muted">Preview the live Fall 2026 Moodle catalog against an empty test semester. This preview cannot change the catalog.</p>}
       <details><summary>Add academic term</summary>
         <form className="admin-source" onSubmit={addTerm}>
           <label>Academic start year <input type="number" name="startYear" min="2000" max="2099" defaultValue={schoolYear} required /></label>

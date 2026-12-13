@@ -14,6 +14,7 @@ import kz.sdu.feedback.schedule.repository.PendingCatalogVerificationRepository;
 import kz.sdu.feedback.schedule.repository.ScheduleUploadRepository;
 import kz.sdu.feedback.schedule.repository.VerifiedCourseRepository;
 import kz.sdu.feedback.user.entity.UserRole;
+import kz.sdu.feedback.user.entity.User;
 import kz.sdu.feedback.user.repository.UserRepository;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
@@ -63,14 +64,48 @@ public class AdminScheduleVerificationService {
 
     @Transactional
     public void decide(String authenticatedEmail, Long id, Long offeringId) {
-        var admin = users.findByEmail(authenticatedEmail).filter(u -> u.isEmailVerified()
-                && u.getRoles().contains(UserRole.ADMIN)).orElseThrow(() ->
-                        new ResponseStatusException(HttpStatus.FORBIDDEN, "Administrator access is required."));
+        var admin = requireAdmin(authenticatedEmail);
         var uploadId = pending.findUploadId(id).orElseThrow(AdminScheduleVerificationService::stale);
         // Same lock as extraction and automatic reconciliation.
-        var upload = uploads.findForExtraction(uploadId).orElseThrow(AdminScheduleVerificationService::stale);
+        lockValidUpload(uploadId);
+        decideEntry(requirePending(id), offeringId, admin);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Long> matchingIds(Long id) {
+        return matchingEntries(id).stream().map(PendingCatalogVerificationRepository.MatchingEntry::getId).toList();
+    }
+
+    @Transactional
+    public int rejectMatching(String authenticatedEmail, Long id, List<Long> expectedIds) {
+        var admin = requireAdmin(authenticatedEmail);
+        var matches = matchingEntries(id);
+        var ids = matches.stream().map(PendingCatalogVerificationRepository.MatchingEntry::getId).toList();
+        if (ids.size() < 2 || !ids.equals(expectedIds)) throw stale();
+        // Lock uploads in the same order as automatic reconciliation.
+        matches.stream().map(PendingCatalogVerificationRepository.MatchingEntry::getUploadId)
+                .distinct().forEach(this::lockValidUpload);
+        if (!matchingIds(id).equals(ids)) throw stale();
+        ids.forEach(match -> decideEntry(requirePending(match), null, admin));
+        return ids.size();
+    }
+
+    private List<PendingCatalogVerificationRepository.MatchingEntry> matchingEntries(Long id) {
+        return pending.findMatching(requirePending(id).getSourceEntry().getId(), ScheduleUpload.Status.VALID);
+    }
+
+    private User requireAdmin(String authenticatedEmail) {
+        return users.findByEmail(authenticatedEmail).filter(u -> u.isEmailVerified()
+                && u.getRoles().contains(UserRole.ADMIN)).orElseThrow(() ->
+                        new ResponseStatusException(HttpStatus.FORBIDDEN, "Administrator access is required."));
+    }
+
+    private void lockValidUpload(Long id) {
+        var upload = uploads.findForExtraction(id).orElseThrow(AdminScheduleVerificationService::stale);
         if (upload.getStatus() != ScheduleUpload.Status.VALID) throw stale();
-        var row = requirePending(id);
+    }
+
+    private void decideEntry(PendingCatalogVerification row, Long offeringId, User admin) {
         var entry = row.getSourceEntry();
         if (decisions.existsById(entry.getId())) throw stale();
         CourseOffering selected = null;

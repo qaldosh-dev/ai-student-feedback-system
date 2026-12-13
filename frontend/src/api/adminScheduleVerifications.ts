@@ -54,3 +54,16 @@ export async function decideScheduleEntry(id: number, offeringId: number | null)
     body: offeringId === null ? undefined : JSON.stringify({ offeringId }),
   });
 }
+
+export async function matchingScheduleEntryIds(id: number): Promise<number[]> {
+  return (await request(`/${id}/matching-entries`, {})).json();
+}
+
+export async function rejectMatchingScheduleEntries(id: number, entryIds: number[]): Promise<{ rejected: number }> {
+  const response = await request(`/${id}/reject-matching`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...await csrfHeaders() },
+    body: JSON.stringify({ entryIds }),
+  });
+  return response.json();
+}

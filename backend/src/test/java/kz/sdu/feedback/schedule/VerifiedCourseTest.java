@@ -386,6 +386,36 @@ class VerifiedCourseTest {
         assertEquals(1, service.list(EMAIL).size());
     }
 
+    @Test void bulkRejectionOnlyAffectsConfirmedIdenticalPendingEntriesAcrossUploads() throws Exception {
+        var first = unknownRow(upload);
+        var second = unknownRow(upload("other@feedback.test"));
+        var differentGroup = row(upload, "XYZ 900", "Unknown Subject", "Unknown Person", "03-N", "2026-2027 1 term");
+        var differentTerm = row(upload, "XYZ 900", "Unknown Subject", "Unknown Person", "04-N", "2026-2027 2 term");
+        var differentTeacher = row(upload, "XYZ 900", "Unknown Subject", "Another Person", "04-N", "2026-2027 1 term");
+        service.list(EMAIL);
+        service.list("other@feedback.test");
+        var id = pending.findAll().stream().filter(p -> p.getSourceEntry().getId().equals(first.getId())).findFirst().orElseThrow().getId();
+        var endpoint = QUEUE + "/" + id;
+        var admin = user(ADMIN).roles("ADMIN");
+        var response = mvc.perform(get(endpoint + "/matching-entries").with(admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2)).andReturn();
+        var body = "{\"entryIds\":" + response.getResponse().getContentAsString() + "}";
+        var reject = endpoint + "/reject-matching";
+        mvc.perform(post(reject).with(admin)).andExpect(status().isForbidden());
+        mvc.perform(post(reject).with(user(EMAIL).roles("STUDENT")).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(post(reject).with(admin).with(csrf()).contentType("application/json").content("{\"entryIds\":[" + id + "]}"))
+                .andExpect(status().isConflict());
+        assertEquals(0, decisions.count());
+        mvc.perform(post(reject).with(admin).with(csrf()).contentType("application/json").content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.rejected").value(2));
+        assertTrue(decisions.existsById(first.getId()));
+        assertTrue(decisions.existsById(second.getId()));
+        for (var unrelated : List.of(differentGroup, differentTerm, differentTeacher)) {
+            assertFalse(decisions.existsById(unrelated.getId()));
+        }
+        assertEquals(3, pending.count());
+    }
+
     @Test void adminQueueRequiresRoleAndCsrfAndCannotApproveUnrelatedOffering() throws Exception {
         unknownRow(upload);
         service.list(EMAIL);

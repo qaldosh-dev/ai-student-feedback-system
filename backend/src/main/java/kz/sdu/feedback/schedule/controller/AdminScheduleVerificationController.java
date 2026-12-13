@@ -37,10 +37,19 @@ public class AdminScheduleVerificationController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void reject(@PathVariable Long id, Principal admin) { service.decide(admin.getName(), id, null); }
 
+    @GetMapping("/{id}/matching-entries")
+    public List<Long> matchingEntries(@PathVariable Long id) { return service.matchingIds(id); }
+
+    @PostMapping("/{id}/reject-matching")
+    public Map<String, Integer> rejectMatching(@PathVariable Long id, @RequestBody BulkRejection request, Principal admin) {
+        return Map.of("rejected", service.rejectMatching(admin.getName(), id, request.entryIds()));
+    }
+
     @ExceptionHandler(ResponseStatusException.class)
     ResponseEntity<Map<String, String>> rejected(ResponseStatusException error) {
         return ResponseEntity.status(error.getStatusCode()).body(Map.of("message", error.getReason()));
     }
 
     public record Approval(Long offeringId) {}
+    public record BulkRejection(List<Long> entryIds) {}
 }

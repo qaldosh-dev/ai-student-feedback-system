@@ -2,6 +2,7 @@ package kz.sdu.feedback.moodle;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.stream.Stream;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -11,13 +12,16 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class CatalogTerms {
     static final String LEGACY_TERM = "Fall 2026";
+    static final String DEMO_TERM = "Test semester";
     private final CatalogTermRepository repository;
 
     CatalogTerms(CatalogTermRepository repository) { this.repository = repository; }
 
     List<Term> list(boolean publicOnly) {
-        return repository.findAllByOrderByStartYearDescTermNumberDesc().stream()
-                .filter(term -> !publicOnly || term.visible()).map(CatalogTerms::view).toList();
+        var terms = repository.findAllByOrderByStartYearDescTermNumberDesc().stream()
+                .filter(term -> !publicOnly || term.visible()).map(CatalogTerms::view);
+        return publicOnly ? terms.toList() : Stream.concat(terms,
+                Stream.of(new Term(DEMO_TERM, DEMO_TERM, false, false))).toList();
     }
 
     Term create(int startYear, int termNumber) {
@@ -47,6 +51,7 @@ public class CatalogTerms {
     }
 
     CatalogTerm forCheck(String id) {
+        if (DEMO_TERM.equals(id)) return new CatalogTerm(DEMO_TERM, 2026, 1);
         if (id == null || LEGACY_TERM.equals(id)) {
             return repository.findById(LEGACY_TERM).orElseGet(() -> new CatalogTerm(LEGACY_TERM, 2026, 1));
         }

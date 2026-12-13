@@ -2,7 +2,10 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { useAuth } from '../auth/AuthContext';
 import { AccountSessionExpired } from '../api/auth';
-import { decideScheduleEntry, matchingOfferings, pendingScheduleEntries } from '../api/adminScheduleVerifications';
+import {
+  decideScheduleEntry, matchingOfferings, matchingScheduleEntryIds, pendingScheduleEntries,
+  rejectMatchingScheduleEntries,
+} from '../api/adminScheduleVerifications';
 import type { OfferingOption, PendingScheduleEntry } from '../api/adminScheduleVerifications';
 import LoadingState from '../components/LoadingState';
 import AdminPage, { AdminEmpty } from '../components/AdminPage';
@@ -52,6 +55,25 @@ function ReviewEntry({ entry, onDecided }: { entry: PendingScheduleEntry; onDeci
     } finally { setPending(false); }
   }
 
+  async function rejectMatching() {
+    if (pending) return;
+    setError('');
+    setPending(true);
+    try {
+      const ids = await matchingScheduleEntryIds(entry.id);
+      if (ids.length < 2) {
+        setError('No other identical pending entries were found. You can reject this entry individually.');
+        return;
+      }
+      if (!window.confirm(`Reject ${ids.length} pending entries with this exact course, teacher, term and group?`)) return;
+      const result = await rejectMatchingScheduleEntries(entry.id, ids);
+      onDecided(`${result.rejected} matching entries rejected.`);
+    } catch (failure) {
+      if (failure instanceof AccountSessionExpired) expireSession();
+      else setError(message(failure));
+    } finally { setPending(false); }
+  }
+
   return <div className="admin-decision">
     {loadError ? <div role="alert"><p>{loadError}</p>
       <button className="account-button" onClick={() => setAttempt(value => value + 1)}>Retry loading offerings</button>
@@ -77,6 +99,7 @@ function ReviewEntry({ entry, onDecided }: { entry: PendingScheduleEntry; onDeci
     <div className="admin-actions">
       <button className="account-button admin-primary" disabled={pending || !selected} onClick={() => void decide(Number(selected))}>Approve selected</button>
       <button className="account-button admin-danger" disabled={pending} onClick={() => void decide(null)}>Reject entry</button>
+      <button className="account-button admin-danger" disabled={pending} onClick={() => void rejectMatching()}>Reject matching entries</button>
     </div>
   </div>;
 }

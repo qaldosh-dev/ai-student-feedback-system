@@ -62,6 +62,25 @@ class TeacherAnalyticsTest {
     CourseOffering first, shell, noFeedback, foreign;
     int author;
 
+    @Test void demoTeacherUsesOnlyFixturesAndCannotChangeRoles() throws Exception {
+        String url = "/api/admin/demo-teacher";
+        var admin = user("admin").roles("ADMIN");
+        mvc.perform(post(url).with(admin)).andExpect(status().isForbidden());
+        mvc.perform(post(url).with(user(EMAIL).roles("TEACHER")).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(post(url).with(admin).with(csrf())).andExpect(status().isOk());
+        mvc.perform(post(url).with(admin).with(csrf())).andExpect(status().isConflict());
+        String email = "lyazzat@feedback.test";
+        var demo = user(email).roles("TEACHER");
+        assertNull(users.findByEmail(email).orElseThrow().getLinkedTeacher());
+        mvc.perform(get("/api/teacher/feedback").with(demo)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].feedback.length()").value(15))
+                .andExpect(jsonPath("$[1].feedback.length()").value(5));
+        mvc.perform(post("/api/account/roles/student").with(demo).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(get(API).with(demo).param("courseId", "385")).andExpect(status().isNotFound());
+        var scope = service.scope(email, null, null);
+        assertEquals(15, service.sentimentInput(email, scope.selectedCourseId(), scope.selectedAcademicTerm()).reviews().size());
+    }
+
     @BeforeEach void setup() {
         teacher = teachers.saveAndFlush(new Teacher("Alpha Teacher", null));
         var other = teachers.saveAndFlush(new Teacher("Beta Teacher", null));

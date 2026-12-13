@@ -30,6 +30,7 @@ public class TeacherFeedbackService {
         catch (UsernameNotFoundException missing) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Sign in required.");
         }
+        if (TeacherDemo.EMAIL.equals(account.email())) return TeacherDemo.GROUPS;
         if (account.linkedTeacher() == null)
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "No teacher profile is linked to this account.");
 

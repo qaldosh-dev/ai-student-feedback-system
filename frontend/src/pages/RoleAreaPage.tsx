@@ -1,7 +1,7 @@
 import LoadingState from '../components/LoadingState';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import type { CurrentUser, UserRole } from '../api/auth';
+import { csrfHeaders, type CurrentUser, type UserRole } from '../api/auth';
 import { useAuth } from '../auth/AuthContext';
 import StudentDashboard from '../components/StudentDashboard';
 
@@ -80,9 +80,32 @@ function TeacherHome({ linkedTeacher, administrator }: { linkedTeacher: CurrentU
     </section>
     <nav className="workspace-actions workspace-actions-compact" aria-label="Teacher actions">
       <WorkspaceAction to="/teacher/feedback" title="Course Feedback" description="Read published student feedback." icon="reviews" />
-      <MyProfileLink linkedTeacher={linkedTeacher} />
+      {linkedTeacher.id > 0 && <MyProfileLink linkedTeacher={linkedTeacher} />}
     </nav>
   </>;
+}
+
+function DemoTeacherAccess() {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [login, setLogin] = useState<{email: string; password: string} | null>(null);
+  async function create() {
+    setBusy(true);
+    try {
+      const response = await fetch('/api/admin/demo-teacher', { method: 'POST', headers: await csrfHeaders() });
+      if (response.status === 409) setMessage('The demo teacher already exists.');
+      else if (response.ok) setLogin(await response.json());
+      else setMessage('Could not create the demo account. Check your admin session.');
+    } catch { setMessage('Could not connect to the server.'); }
+    finally { setBusy(false); }
+  }
+  return <details className="admin-panel">
+    <summary>Teacher demo access</summary>
+    <p>Two courses and 20 sample reviews for Teacher Analytics. The password appears once.</p>
+    {login ? <p role="status">{login.email} · <code>{login.password}</code></p> :
+      <button className="account-button" disabled={busy} onClick={() => void create()}>Create demo teacher</button>}
+    {message && <p role="status">{message}</p>}
+  </details>;
 }
 
 function AdminHome() {
@@ -101,6 +124,7 @@ function AdminHome() {
       <WorkspaceAction to="/admin/reviews" title="All Reviews" description="Find reviews and manage their publication status." icon="reviews" />
       <WorkspaceAction to="/admin/teacher-claims" title="Verify Teacher Accounts" description="Review requests to link teacher profiles." icon="verified" />
     </nav>
+    <DemoTeacherAccess />
   </>;
 }
 

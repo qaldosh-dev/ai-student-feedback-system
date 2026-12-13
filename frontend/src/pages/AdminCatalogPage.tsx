@@ -252,6 +252,9 @@ export default function AdminCatalogPage() {
             {terms.map(item => <option key={item.id} value={item.id}>{item.label}{item.active ? ' · Current' : ''}</option>)}
           </select>
         </div>
+        {term?.id !== DEMO_TERM && terms.some(item => item.id === DEMO_TERM) &&
+          <button className="account-button" disabled={!!busy || running}
+            onClick={() => { setSelectedTerm(DEMO_TERM); setError(''); }}>Use test semester</button>}
         {term && !term.active && term.id !== DEMO_TERM && <button type="button" className="account-button" disabled={!!busy || running}
           onClick={() => void changeTerm('terms/activate?' + new URLSearchParams({ term: term.id }), 'Switching the current term…')}>Make current term</button>}
         <button className="account-button admin-primary" disabled={!term || !!busy || running} onClick={() => void run('check')}>Check for updates</button>
@@ -270,7 +273,7 @@ export default function AdminCatalogPage() {
     </section>
     {busy && <p className="admin-notice" role="status">{busy}</p>}
     {running && <p className="admin-notice" role="status">The catalog check is running. You can leave this page and come back for the result.</p>}
-    {state?.status === 'FAILED' && <p className="admin-notice" data-tone="error" role="alert">{state.message}</p>}
+    {state?.status === 'FAILED' && state.academicTerm === term?.id && <p className="admin-notice" data-tone="error" role="alert">{state.message}</p>}
     {state?.status === 'READY' && !previewId && <p className="admin-notice">Another admin started the latest check and can apply its preview.</p>}
     {state?.status === 'READY' && previewId && state.academicTerm !== term?.id && <p className="admin-notice">
       The latest preview is for <button className="account-button" onClick={() => setSelectedTerm(state.academicTerm)}>{state.academicTerm}</button>.

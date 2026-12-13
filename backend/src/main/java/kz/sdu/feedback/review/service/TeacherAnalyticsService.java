@@ -24,7 +24,9 @@ public class TeacherAnalyticsService {
 
     @Transactional(readOnly = true)
     public TeacherAnalyticsResponse scope(String authenticatedEmail, Long courseId, String term) {
-        return scope(linkedTeacherId(authenticatedEmail), courseId, term);
+        Long teacherId = linkedTeacherId(authenticatedEmail);
+        if (TeacherDemo.EMAIL.equals(authenticatedEmail)) return TeacherDemo.scope(courseId, term);
+        return scope(teacherId, courseId, term);
     }
 
     // Finish database reads before the sentiment service calls the external provider.
@@ -32,6 +34,7 @@ public class TeacherAnalyticsService {
     public SentimentInput sentimentInput(String authenticatedEmail, Long courseId, String term) {
         Long teacherId = linkedTeacherId(authenticatedEmail);
         if (courseId == null || term == null) throw invalidScope();
+        if (TeacherDemo.EMAIL.equals(authenticatedEmail)) return TeacherDemo.input(courseId, term);
         var scope = scope(teacherId, courseId, term);
         var course = scope.courses().stream().filter(option -> option.courseId().equals(courseId)).findFirst().orElseThrow();
         // Saved catalog selections can open the dashboard, but an analysis request uses its exact term.

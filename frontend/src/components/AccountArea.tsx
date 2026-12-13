@@ -94,7 +94,7 @@ export default function AccountArea() {
             {currentUser.roles.includes('STUDENT') && <Link to="/student">Student Area</Link>}
             {currentUser.roles.includes('TEACHER') && <><Link to="/teacher">Teacher Area</Link><Link to="/teacher/feedback">Teacher Feedback</Link><Link to="/teacher/analytics">Teacher Analytics</Link></>}
             {currentUser.roles.includes('ADMIN') && <Link to="/admin">Admin Area</Link>}
-            {currentUser.emailVerified && !currentUser.roles.includes('ADMIN') && <Link to="/account-setup">Account setup</Link>}
+            {currentUser.emailVerified && currentUser.linkedTeacher?.id !== -1 && !currentUser.roles.includes('ADMIN') && <Link to="/account-setup">Account setup</Link>}
           </nav>
           <ThemeToggle />
           <button className="account-button" disabled={busy} onClick={handleSignOut}>

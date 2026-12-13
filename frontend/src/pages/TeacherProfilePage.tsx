@@ -70,6 +70,7 @@ function TeacherProfileCourses({ profile, browseReturn, initialVisible, term }: 
   const total = profile.courseOfferings.length;
   const visible = Math.min(limit, total);
   return <section className="teacher-profile-courses" aria-labelledby="profile-courses-title">
+      {profile.name === 'Lyazzat Atymtayeva' && <DemoReviews />}
       <h2 id="profile-courses-title">Courses taught</h2>
       {profile.courseOfferings.length === 0 ? <EmptyState title="No courses listed for this teacher yet." description="Check the public catalog again later." /> :
         <ul className="schedule-list">
@@ -98,4 +99,37 @@ function TeacherProfileCourses({ profile, browseReturn, initialVisible, term }: 
         {visible < total && <button type="button" onClick={() => setLimit(visible + COURSES_PER_BATCH)}>Show more courses</button>}
       </div>}
     </section>;
+}
+
+type DemoGroup = { courseCode: string; feedback: { rating: number; text: string }[] };
+
+function DemoReviews() {
+  const [groups, setGroups] = useState<DemoGroup[]>([]);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/demo/teacher-feedback', { signal: controller.signal })
+      .then(response => {
+        if (!response.ok) throw new Error();
+        return response.json();
+      })
+      .then(setGroups)
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, []);
+  if (failed) return <p role="alert">Demo reviews unavailable. Reload to try again.</p>;
+  if (!groups.length) return null;
+  return <section className="state-message" style={{ marginBottom: '1.25rem' }} aria-label="Demo reviews">
+    <h2>{groups.reduce((sum, group) => sum + group.feedback.length, 0)} demo reviews</h2>
+    <p>Fictional examples for Teacher Analytics. These do not affect the public rating.</p>
+    {groups.map(group => <details key={group.courseCode} style={{ marginTop: '0.75rem' }}>
+      <summary style={{ cursor: 'pointer' }}><strong>{group.courseCode} · {group.feedback.length} demo reviews</strong></summary>
+      <ul className="schedule-list">
+        {group.feedback.map((item, index) => <li key={index} className="course-card schedule-card">
+          <strong>Demo · {item.rating}/5</strong>
+          <p>{item.text}</p>
+        </li>)}
+      </ul>
+    </details>)}
+  </section>;
 }

@@ -89,11 +89,12 @@ function DemoTeacherAccess() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [login, setLogin] = useState<{email: string; password: string} | null>(null);
-  async function create() {
+  async function create(reset = false) {
+    setMessage("");
     setBusy(true);
     try {
-      const response = await fetch('/api/admin/demo-teacher', { method: 'POST', headers: await csrfHeaders() });
-      if (response.status === 409) setMessage('The demo teacher already exists.');
+      const response = await fetch(reset ? '/api/admin/demo-teacher/reset' : '/api/admin/demo-teacher', { method: 'POST', headers: await csrfHeaders() });
+      if (response.status === 409) setMessage(reset ? 'No isolated demo account found.' : 'The demo teacher already exists. Use Reset demo password if needed.');
       else if (response.ok) setLogin(await response.json());
       else setMessage('Could not create the demo account. Check your admin session.');
     } catch { setMessage('Could not connect to the server.'); }
@@ -104,6 +105,9 @@ function DemoTeacherAccess() {
     <p>Two courses and 20 sample reviews for Teacher Analytics. The password appears once.</p>
     {login ? <p role="status">{login.email} · <code>{login.password}</code></p> :
       <button className="account-button" disabled={busy} onClick={() => void create()}>Create demo teacher</button>}
+    {!login && <button className="account-button" disabled={busy} onClick={() => {
+      if (window.confirm('Replace the password for lyazzat@feedback.test? The previous password will stop working.')) void create(true);
+    }}>Reset demo password</button>}
     {message && <p role="status">{message}</p>}
   </details>;
 }

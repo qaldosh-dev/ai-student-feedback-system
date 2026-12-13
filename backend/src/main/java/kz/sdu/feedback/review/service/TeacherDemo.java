@@ -11,7 +11,7 @@ import kz.sdu.feedback.review.dto.TeacherFeedbackResponse.Feedback;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
-/** Private examples for the exam account. IDs are local to this fixture. */
+/** Synthetic examples for the exam account. IDs are local to this fixture. */
 public final class TeacherDemo {
     private TeacherDemo() {}
     public static final String EMAIL = "lyazzat@feedback.test";
@@ -43,6 +43,8 @@ public final class TeacherDemo {
     private static Feedback sample(int day, int rating, String text) {
         return new Feedback(rating, text, Instant.parse("2026-12-10T12:00:00Z").minus(day, ChronoUnit.DAYS));
     }
+
+    public static List<TeacherFeedbackResponse> examples() { return GROUPS; }
 
     static TeacherAnalyticsResponse scope(Long id, String term) {
         var courses = GROUPS.stream().map(g -> new CourseOption(g.courseOfferingId(), g.courseCode(),

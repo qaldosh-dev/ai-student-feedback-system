@@ -70,6 +70,14 @@ class TeacherAnalyticsTest {
         mvc.perform(post(url).with(admin).with(csrf())).andExpect(status().isOk());
         mvc.perform(post(url).with(admin).with(csrf())).andExpect(status().isConflict());
         String email = "lyazzat@feedback.test";
+        mvc.perform(get("/api/demo/teacher-feedback")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].feedback.length()").value(15))
+                .andExpect(jsonPath("$[1].feedback.length()").value(5));
+        String reset = url + "/reset";
+        mvc.perform(post(reset).with(admin)).andExpect(status().isForbidden());
+        mvc.perform(post(reset).with(user(email).roles("TEACHER")).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(post(reset).with(admin).with(csrf())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.password").isNotEmpty()).andExpect(jsonPath("$.email").value(email));
         var demo = user(email).roles("TEACHER");
         assertNull(users.findByEmail(email).orElseThrow().getLinkedTeacher());
         mvc.perform(get("/api/teacher/feedback").with(demo)).andExpect(status().isOk())

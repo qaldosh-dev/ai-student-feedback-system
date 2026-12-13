@@ -17,7 +17,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 class AdminCatalogSource {
-    enum Source { LIVE, CACHE }
+    enum Source { LIVE, CACHE, SAVE }
 
     record Snapshot(String asOf, int pages, int cards, int skippedCards, MoodleImportMapper.Result candidates,
                     List<String> skippedReasons) {

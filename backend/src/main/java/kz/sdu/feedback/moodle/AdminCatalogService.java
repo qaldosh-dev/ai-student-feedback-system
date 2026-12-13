@@ -6,6 +6,7 @@ import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -51,7 +52,7 @@ class AdminCatalogService {
 
     State start(AdminCatalogSource.Source from, String owner, String academicTerm) {
         var term = terms.forCheck(academicTerm);
-        if (from == AdminCatalogSource.Source.CACHE && !CatalogTerms.LEGACY_TERM.equals(term.academicTerm)) {
+        if (from != AdminCatalogSource.Source.LIVE && !CatalogTerms.LEGACY_TERM.equals(term.academicTerm)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The saved Moodle snapshot is for Fall 2026 only.");
         }
         MoodleCatalogJob job;
@@ -61,27 +62,34 @@ class AdminCatalogService {
                 jobs.findFirstByOrderByStartedAtDesc().ifPresent(previous -> {
                     if (previous.status == RUNNING) {
                         if (!overdue(previous.status, previous.startedAt, now)) throw conflict("A Moodle check is already in progress.");
-                        previous.fail(INTERRUPTED, now);
-                        jobs.saveAndFlush(previous);
-                    } else if (previous.status == READY) {
-                        previous.status = SUPERSEDED;
-                        previous.candidatesJson = null;
+                        previous.fail(interruptionMessage(previous.source), now);
                         jobs.saveAndFlush(previous);
                     }
                 });
+                if (from != AdminCatalogSource.Source.SAVE) {
+                    latestCheck().filter(previous -> previous.status == READY).ifPresent(previous -> {
+                        previous.status = SUPERSEDED;
+                        previous.candidatesJson = null;
+                        jobs.saveAndFlush(previous);
+                    });
+                }
                 return jobs.saveAndFlush(new MoodleCatalogJob(owner, from, now, term.academicTerm));
             });
         } catch (ConcurrencyFailureException | DataIntegrityViolationException race) {
             throw conflict("Another catalog operation is in progress. Try again when it finishes.");
         }
         worker.execute(() -> check(job.id, from, term));
-        return new State(job.id, job.source, RUNNING, null, null, term.academicTerm);
+        return new State(job.id, job.source, RUNNING, null, null, term.academicTerm, null, null);
     }
 
     private void check(UUID id, AdminCatalogSource.Source from, CatalogTerm term) {
         try {
-            var snapshot = CatalogTerms.LEGACY_TERM.equals(term.academicTerm)
-                    ? source.load(from) : source.load(from, term);
+            if (from == AdminCatalogSource.Source.SAVE) {
+                saveSnapshot(id, source.load(AdminCatalogSource.Source.LIVE));
+                return;
+            }
+            var snapshot = from == AdminCatalogSource.Source.CACHE ? loadSavedSnapshot()
+                    : CatalogTerms.LEGACY_TERM.equals(term.academicTerm) ? source.load(from) : source.load(from, term);
             var candidates = snapshot.candidates();
             var preview = new Preview(UUID.randomUUID(), from, snapshot.asOf(), snapshot.pages(), snapshot.cards(),
                     snapshot.skippedCards(), candidates.reviews().size(), List.of(), importer.previewChanges(candidates),
@@ -91,7 +99,7 @@ class AdminCatalogService {
                 job.ready(Instant.now());
             });
         } catch (InterruptedException interrupted) {
-            completeCheck(id, job -> job.fail(INTERRUPTED, Instant.now()));
+            completeCheck(id, job -> job.fail(interruptionMessage(from), Instant.now()));
             Thread.currentThread().interrupt();
         } catch (IOException | IllegalArgumentException invalid) {
             String message = from == AdminCatalogSource.Source.CACHE
@@ -103,12 +111,39 @@ class AdminCatalogService {
                     && (invalid instanceof HttpTimeoutException || invalid.getCause() instanceof HttpTimeoutException)) {
                 message = "The connection to public SDU Moodle timed out. Try again when the site is reachable.";
             }
-            String failure = message;
+            String failure = from == AdminCatalogSource.Source.SAVE
+                    ? message + " Any previously saved snapshot is still available." : message;
             completeCheck(id, job -> job.fail(failure, Instant.now()));
         } catch (RuntimeException error) {
             log.error("Moodle catalog check failed", error);
-            completeCheck(id, job -> job.fail("The Moodle check could not finish. Try again.", Instant.now()));
+            String message = from == AdminCatalogSource.Source.SAVE
+                    ? "Could not save the Moodle snapshot. Any previously saved snapshot is still available."
+                    : "The Moodle check could not finish. Try again.";
+            completeCheck(id, job -> job.fail(message, Instant.now()));
         }
+    }
+
+    private void saveSnapshot(UUID id, AdminCatalogSource.Snapshot snapshot) {
+        String payload = json.writeValueAsString(snapshot);
+        completeCheck(id, job -> {
+            latestSavedSnapshot().ifPresent(previous -> previous.candidatesJson = null);
+            job.candidatesJson = payload;
+            job.snapshotPages = snapshot.pages();
+            job.status = SAVED;
+            job.activeSlot = null;
+            job.finishedAt = Instant.now();
+        });
+    }
+
+    private Optional<MoodleCatalogJob> latestSavedSnapshot() {
+        return jobs.findFirstBySourceAndStatusAndCandidatesJsonIsNotNullOrderByStartedAtDesc(
+                AdminCatalogSource.Source.SAVE, SAVED);
+    }
+
+    private AdminCatalogSource.Snapshot loadSavedSnapshot() throws IOException, InterruptedException {
+        var saved = latestSavedSnapshot();
+        if (saved.isEmpty()) return source.load(AdminCatalogSource.Source.CACHE);
+        return json.readValue(saved.get().candidatesJson, AdminCatalogSource.Snapshot.class);
     }
 
     private void completeCheck(UUID id, Consumer<MoodleCatalogJob> complete) {
@@ -120,8 +155,15 @@ class AdminCatalogService {
             boolean interrupted = overdue(job.status(), job.startedAt(), Instant.now());
             return new State(job.id(), job.source(), interrupted ? FAILED : job.status(),
                     job.ownerEmail().equals(owner) ? job.previewId() : null,
-                    interrupted ? INTERRUPTED : job.failureMessage(), job.academicTerm());
+                    interrupted ? interruptionMessage(job.source()) : job.failureMessage(), job.academicTerm(),
+                    job.finishedAt(), job.snapshotPages());
         }).orElse(null);
+    }
+
+    private static String interruptionMessage(AdminCatalogSource.Source source) {
+        return source == AdminCatalogSource.Source.SAVE
+                ? "Saving the Moodle snapshot was interrupted. Any previously saved snapshot is still available."
+                : INTERRUPTED;
     }
 
     private static boolean overdue(MoodleCatalogJob.Status status, Instant startedAt, Instant now) {
@@ -190,7 +232,7 @@ class AdminCatalogService {
 
     private void recordApplyFailure(UUID previewId, String owner, String message) {
         try {
-            transaction.executeWithoutResult(status -> jobs.findFirstByOrderByStartedAtDesc()
+            transaction.executeWithoutResult(status -> latestCheck()
                     .filter(job -> job.status == READY && owner.equals(job.ownerEmail) && previewId.equals(job.previewId))
                     .ifPresent(job -> {
                         job.fail(message, Instant.now());
@@ -223,11 +265,15 @@ class AdminCatalogService {
         var summary = row.summaryJson() == null ? null : json.readValue(row.summaryJson(), MoodleCatalogImportService.Summary.class);
         return new HistoryEntry(row.id(), row.source(), interrupted ? FAILED : row.status(), row.startedAt(),
                 interrupted ? row.startedAt().plus(CHECK_LIMIT) : row.finishedAt(), summary,
-                interrupted ? INTERRUPTED : row.failureMessage(), row.academicTerm());
+                interrupted ? interruptionMessage(row.source()) : row.failureMessage(), row.academicTerm());
+    }
+
+    private Optional<MoodleCatalogJob> latestCheck() {
+        return jobs.findFirstBySourceNotOrderByStartedAtDesc(AdminCatalogSource.Source.SAVE);
     }
 
     private MoodleCatalogJob requireLatest(UUID id, String owner, boolean allowApplied) {
-        return jobs.findFirstByOrderByStartedAtDesc()
+        return latestCheck()
                 .filter(job -> (job.status == READY || allowApplied && job.status == APPLIED)
                         && job.ownerEmail.equals(owner) && id.equals(job.previewId))
                 .orElseThrow(() -> conflict("Only the latest preview can be opened or applied by the admin who started it."));
@@ -251,7 +297,8 @@ class AdminCatalogService {
 
     @PreDestroy void stop() { worker.shutdownNow(); }
 
-    record State(UUID id, AdminCatalogSource.Source source, MoodleCatalogJob.Status status, UUID previewId, String message, String academicTerm) { }
+    record State(UUID id, AdminCatalogSource.Source source, MoodleCatalogJob.Status status, UUID previewId,
+                 String message, String academicTerm, Instant finishedAt, Integer snapshotPages) { }
     record Preview(UUID id, AdminCatalogSource.Source source, String asOf, int pages, int cards, int skippedCards,
                    int excludedRelationships, List<String> skippedCourseCodes, MoodleCatalogImportService.Changes changes,
                    String academicTerm, List<String> skippedReasons) {

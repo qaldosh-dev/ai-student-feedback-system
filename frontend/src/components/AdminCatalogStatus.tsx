@@ -5,14 +5,16 @@ import { AccountSessionExpired, csrfHeaders } from '../api/auth';
 import { useAuth } from '../auth/AuthContext';
 import './AdminPage.css';
 
-export type Source = 'LIVE' | 'CACHE';
+export type Source = 'LIVE' | 'CACHE' | 'SAVE';
 export type CatalogState = {
   id: string;
   source: Source;
-  status: 'RUNNING' | 'READY' | 'APPLIED' | 'FAILED' | 'SUPERSEDED';
+  status: 'RUNNING' | 'READY' | 'APPLIED' | 'FAILED' | 'SUPERSEDED' | 'SAVED';
   previewId: string | null;
   message: string | null;
   academicTerm: string;
+  finishedAt?: string | null;
+  snapshotPages?: number | null;
 };
 
 export async function catalogRequest<T>(path: string, method: 'GET' | 'POST' = 'GET'): Promise<T> {
@@ -68,13 +70,15 @@ export function AdminCatalogStatus({ children }: { children: ReactNode }) {
 
   const labels = {
     RUNNING: 'Checking Moodle…', READY: 'Catalog preview ready', APPLIED: 'Catalog updated',
-    FAILED: 'Moodle check failed', SUPERSEDED: 'Catalog history',
+    FAILED: 'Moodle check failed', SUPERSEDED: 'Catalog history', SAVED: 'Moodle snapshot saved',
   };
   return <CatalogStatus.Provider value={{ state, refresh, accept }}>
     <div className="admin-catalog-status" role="status">
       {state && <Link to="/admin/catalog" data-status={state.status}>
         {running && <span className="admin-catalog-spinner" aria-hidden="true" />}
-        {labels[state.status]}
+        {state.source === 'SAVE' && running ? 'Saving Moodle snapshot…'
+          : state.source === 'SAVE' && state.status === 'FAILED' ? 'Moodle snapshot could not be saved'
+          : labels[state.status]}
       </Link>}
     </div>
     {children}

@@ -7,7 +7,7 @@ import java.util.UUID;
 @Entity
 @Table(name = "moodle_catalog_jobs")
 class MoodleCatalogJob {
-    enum Status { RUNNING, READY, APPLIED, FAILED, SUPERSEDED }
+    enum Status { RUNNING, READY, APPLIED, FAILED, SUPERSEDED, SAVED }
 
     @Id UUID id;
     @Version Long version;
@@ -19,6 +19,7 @@ class MoodleCatalogJob {
     @Column(nullable = false, length = 16) Status status;
     @Column(nullable = false) Instant startedAt;
     Instant finishedAt;
+    Integer snapshotPages;
     @Column(unique = true) Integer activeSlot;
     UUID previewId;
     @Column(columnDefinition = "text") String previewJson;

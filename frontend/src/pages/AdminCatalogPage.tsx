@@ -29,7 +29,7 @@ interface Preview {
 }
 
 interface HistoryEntry {
-  id: string; source: Source; status: 'RUNNING' | 'READY' | 'APPLIED' | 'SUPERSEDED' | 'FAILED';
+  id: string; source: Source; status: 'RUNNING' | 'READY' | 'APPLIED' | 'SUPERSEDED' | 'FAILED' | 'SAVED';
   startedAt: string; finishedAt: string | null; summary: CatalogSummary | null; message: string | null;
   academicTerm: string;
 }
@@ -82,7 +82,7 @@ export function CatalogResult({ preview, applied, busy = false, onApply, onSkip,
 }
 
 const historyLabels = {
-  RUNNING: 'Checking', READY: 'Preview ready', APPLIED: 'Applied', SUPERSEDED: 'Superseded', FAILED: 'Failed',
+  RUNNING: 'Checking', READY: 'Preview ready', APPLIED: 'Applied', SUPERSEDED: 'Superseded', FAILED: 'Failed', SAVED: 'Snapshot saved',
 };
 
 function CatalogHistory({ revision }: { revision: string }) {
@@ -128,7 +128,7 @@ function CatalogHistory({ revision }: { revision: string }) {
     {error ? <p role="alert">{error}</p> : history?.entries.length ? <ul>{history.entries.map(entry => <li key={entry.id}>
       <button type="button" className="account-button admin-history-entry" aria-expanded={openId === entry.id}
         onClick={() => { setOpenId(openId === entry.id ? null : entry.id); setDetail(null); setDetailError(''); }}>
-        <strong>{entry.academicTerm}</strong> · {historyLabels[entry.status]} · {entry.source === 'LIVE' ? 'Live Moodle' : 'Saved snapshot'}
+        <strong>{entry.academicTerm}</strong> · {historyLabels[entry.status]} · {entry.source === 'CACHE' ? 'Saved snapshot' : 'Live Moodle'}
         {' · '}<time dateTime={entry.startedAt}>{new Date(entry.startedAt).toLocaleString()}</time>
         {entry.summary && <span className="admin-muted">{entry.status === 'APPLIED' ? 'Added' : 'Proposed'}{' '}
           {entry.summary.teachersCreated} teachers · {entry.summary.coursesCreated} courses · {entry.summary.offeringsCreated} offerings</span>}
@@ -223,7 +223,7 @@ export default function AdminCatalogPage() {
       skip: 'Recalculating the preview without conflicting courses…',
       check: 'Starting the catalog check…',
     };
-    setBusy(message[action]);
+    setBusy(source === 'SAVE' ? 'Starting the Moodle snapshot download…' : message[action]);
     try {
       if (action === 'apply' && currentPreview) {
         await catalogRequest<Changes>('apply/' + currentPreview.id, 'POST');
@@ -268,11 +268,22 @@ export default function AdminCatalogPage() {
         </form>
       </details>
       {term?.id === 'Fall 2026' && <details><summary>Offline snapshot</summary>
-        <button className="account-button" disabled={!!busy || running} onClick={() => void run('check', 'CACHE')}>Check saved snapshot</button>
+        <p className="admin-muted">Save a copy of the Fall 2026 Moodle catalog, then check it even when Moodle is offline.</p>
+        <div className="admin-actions">
+          <button className="account-button" disabled={!!busy || running} onClick={() => void run('check', 'SAVE')}>Save Moodle snapshot</button>
+          <button className="account-button" disabled={!!busy || running} onClick={() => void run('check', 'CACHE')}>Check saved snapshot</button>
+        </div>
+        {state?.status === 'SAVED' && <p role="status">
+          <strong>Snapshot saved</strong>{' · '}{state.snapshotPages} pages
+          {state.finishedAt && ' · ' + new Date(state.finishedAt).toLocaleString()}. Click Check saved snapshot to preview changes.
+        </p>}
       </details>}
     </section>
     {busy && <p className="admin-notice" role="status">{busy}</p>}
-    {running && <p className="admin-notice" role="status">The catalog check is running. You can leave this page and come back for the result.</p>}
+    {running && <p className="admin-notice" role="status">
+      {state.source === 'SAVE' ? 'Downloading Moodle catalog pages…' : 'The catalog check is running.'}
+      {' '}You can leave this page and come back for the result.
+    </p>}
     {state?.status === 'FAILED' && state.academicTerm === term?.id && <p className="admin-notice" data-tone="error" role="alert">{state.message}</p>}
     {state?.status === 'READY' && !previewId && <p className="admin-notice">Another admin started the latest check and can apply its preview.</p>}
     {state?.status === 'READY' && previewId && state.academicTerm !== term?.id && <p className="admin-notice">

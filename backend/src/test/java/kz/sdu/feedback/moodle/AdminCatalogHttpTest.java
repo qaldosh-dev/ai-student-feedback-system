@@ -143,11 +143,36 @@ class AdminCatalogHttpTest {
                 .andExpect(jsonPath("$.length()").value(0));
     }
     private static final String CHECK = "/api/admin/catalog/preview?from=CACHE";
+    private static final String SAVE = "/api/admin/catalog/preview?from=SAVE&term=Fall%202026";
     private static final String APPLY = "/api/admin/catalog/apply/";
     private static final String SKIP = "/api/admin/catalog/skip-conflicts/";
 
+    @Test void savedMoodleSnapshotCanBeCheckedOfflineAndSurvivesAFailedRefresh() throws Exception {
+        final String captured = "2026-12-13T10:00:00Z";
+        var candidates = new MoodleImportMapper().map(List.of(record(101, 501, "CSS 901", "Saved course")));
+        var live = AdminCatalogSource.Source.LIVE;
+        when(source.load(live)).thenReturn(new AdminCatalogSource.Snapshot(captured, 2, 21, 0, candidates))
+                .thenThrow(new IOException("Moodle unavailable"));
+
+        start(SAVE, "admin");
+        var saved = awaitStatus("SAVED");
+        assertEquals(2, saved.get("snapshotPages").asInt());
+        assertEquals(0, offerings.count());
+        start(SAVE, "admin");
+        awaitStatus("FAILED");
+
+        check(CHECK, "admin").andExpect(status().isOk())
+                .andExpect(jsonPath("$.source").value("CACHE"))
+                .andExpect(jsonPath("$.asOf").value(captured))
+                .andExpect(jsonPath("$.pages").value(2))
+                .andExpect(jsonPath("$.changes.summary.offeringsCreated").value(1));
+        verify(source, times(2)).load(live);
+        verify(source, never()).load(AdminCatalogSource.Source.CACHE);
+        assertEquals(0, offerings.count());
+    }
+
     @Test void adminAndCsrfRequiredForBothActions() throws Exception {
-        for (String path : List.of(CHECK, APPLY + UUID.randomUUID(), SKIP + UUID.randomUUID())) {
+        for (String path : List.of(CHECK, SAVE, APPLY + UUID.randomUUID(), SKIP + UUID.randomUUID())) {
             mvc.perform(post(path).with(csrf())).andExpect(status().isUnauthorized());
             for (String role : List.of("STUDENT", "TEACHER")) {
                 mvc.perform(post(path).with(csrf()).with(user("user").roles(role))).andExpect(status().isForbidden());

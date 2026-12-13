@@ -57,11 +57,7 @@ public class SecurityConfiguration {
                         .requestMatchers("/api/teacher/**").hasRole("TEACHER")
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .requestMatchers("/api/auth/me").authenticated()
-                        .requestMatchers("/api/account/**").access((auth, context) ->
-                                new org.springframework.security.authorization.AuthorizationDecision(
-                                        !(auth.get() instanceof org.springframework.security.authentication.AnonymousAuthenticationToken)
-                                        && auth.get().isAuthenticated()
-                                        && !kz.sdu.feedback.review.service.TeacherDemo.EMAIL.equals(auth.get().getName())))
+                        .requestMatchers("/api/account/**").authenticated()
                         .anyRequest().permitAll())
                 .securityContext(context -> context.securityContextRepository(contexts))
                 .csrf(config -> config.csrfTokenRepository(csrf))

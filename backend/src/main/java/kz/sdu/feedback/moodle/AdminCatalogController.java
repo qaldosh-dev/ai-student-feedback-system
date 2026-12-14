@@ -37,6 +37,10 @@ public class AdminCatalogController {
     @PostMapping("/terms/activate")
     CatalogTerms.Term activateTerm(@RequestParam String term) { return terms.activate(term); }
 
+    @PostMapping("/terms/reset-test")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void resetTestSemester() { catalog.resetTestSemester(); }
+
 
     @GetMapping("/state")
     ResponseEntity<AdminCatalogService.State> state(Principal admin) {

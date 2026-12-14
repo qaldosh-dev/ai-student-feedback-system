@@ -35,12 +35,14 @@ class AdminCatalogService {
     private final AdminCatalogSource source;
     private final MoodleCatalogImportService importer;
     private final CatalogTerms terms;
+    private final TestCatalogRepository demo;
     private final ObjectMapper json;
     private final TransactionTemplate transaction;
     private final ExecutorService worker = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("moodle-catalog").factory());
 
     AdminCatalogService(MoodleCatalogJobs jobs, AdminCatalogSource source, MoodleCatalogImportService importer,
-                        ObjectMapper json, PlatformTransactionManager manager, CatalogTerms terms) {
+                        ObjectMapper json, PlatformTransactionManager manager, CatalogTerms terms, TestCatalogRepository demo) {
+        this.demo = demo;
         this.jobs = jobs;
         this.source = source;
         this.importer = importer;
@@ -92,7 +94,7 @@ class AdminCatalogService {
                     : CatalogTerms.LEGACY_TERM.equals(term.academicTerm) ? source.load(from) : source.load(from, term);
             var candidates = snapshot.candidates();
             var preview = new Preview(UUID.randomUUID(), from, snapshot.asOf(), snapshot.pages(), snapshot.cards(),
-                    snapshot.skippedCards(), candidates.reviews().size(), List.of(), importer.previewChanges(candidates),
+                    snapshot.skippedCards(), candidates.reviews().size(), List.of(), changes(term.academicTerm, candidates),
                     term.academicTerm, snapshot.skippedReasons());
             completeCheck(id, job -> {
                 savePreview(job, preview, candidates);
@@ -185,7 +187,7 @@ class AdminCatalogService {
                 var candidates = original.withoutCourses(Set.copyOf(codes));
                 int excluded = previous.excludedRelationships() + original.offerings().size() - candidates.offerings().size();
                 var preview = new Preview(UUID.randomUUID(), previous.source(), previous.asOf(), previous.pages(),
-                        previous.cards(), previous.skippedCards(), excluded, List.copyOf(skipped), importer.previewChanges(candidates),
+                        previous.cards(), previous.skippedCards(), excluded, List.copyOf(skipped), changes(job.academicTerm, candidates),
                         job.academicTerm, previous.skippedReasons());
                 if (job.originalPreviewJson == null) job.originalPreviewJson = job.previewJson;
                 savePreview(job, preview, candidates);
@@ -201,16 +203,26 @@ class AdminCatalogService {
             return transaction.execute(status -> {
                 var job = requireLatest(previewId, owner, false);
                 var preview = readPreview(job);
-                if (CatalogTerms.DEMO_TERM.equals(job.academicTerm)) {
-                    throw conflict("The test semester is for preview only.");
-                }
                 if (!preview.changes().summary().conflicts().isEmpty()) {
                     throw conflict("Resolve the catalog conflicts before applying changes.");
                 }
                 var candidates = readCandidates(job);
                 if (candidates.offerings().isEmpty()) throw conflict("There are no eligible Moodle offerings for this term.");
-                var result = importer.applyChanges(candidates, preview.changes());
-                terms.markImported(job.academicTerm);
+                var result = preview.changes();
+                if (CatalogTerms.DEMO_TERM.equals(job.academicTerm)) {
+                    if (!importer.previewTestCopy(candidates).equals(result)
+                            || candidates.offerings().stream().anyMatch(o -> !CatalogTerms.DEMO_TERM.equals(o.semester()))) {
+                        throw conflict("Check the test semester again before applying.");
+                    }
+                    var copy = demo.findById(TestCatalog.ID).orElseGet(TestCatalog::new);
+                    copy.offeringsJson = json.writeValueAsString(candidates.offerings().stream()
+                            .map(o -> new TestCatalog.Row(o.teacher().moodleTeacherId(), o.teacher().name(),
+                                    o.course().code(), o.course().name())).distinct().toList());
+                    demo.saveAndFlush(copy);
+                } else {
+                    result = importer.applyChanges(candidates, result);
+                    terms.markImported(job.academicTerm);
+                }
                 job.status = APPLIED;
                 job.finishedAt = Instant.now();
                 job.candidatesJson = null;
@@ -228,6 +240,27 @@ class AdminCatalogService {
             recordApplyFailure(previewId, owner, message);
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, message);
         }
+    }
+
+    private MoodleCatalogImportService.Changes changes(String term, MoodleImportMapper.Result candidates) {
+        return CatalogTerms.DEMO_TERM.equals(term) ? importer.previewTestCopy(candidates) : importer.previewChanges(candidates);
+    }
+
+    void resetTestSemester() {
+        transaction.executeWithoutResult(status -> {
+            latestCheck().filter(job -> CatalogTerms.DEMO_TERM.equals(job.academicTerm)).ifPresent(job -> {
+                if (job.status == RUNNING) {
+                    if (!overdue(job.status, job.startedAt, Instant.now())) throw conflict("Wait for the current check to finish.");
+                    job.fail(INTERRUPTED, Instant.now());
+                }
+                if (job.status == READY) {
+                    job.status = SUPERSEDED;
+                    job.candidatesJson = null;
+                    job.previewId = null;
+                }
+            });
+            demo.deleteById(TestCatalog.ID);
+        });
     }
 
     private void recordApplyFailure(UUID previewId, String owner, String message) {

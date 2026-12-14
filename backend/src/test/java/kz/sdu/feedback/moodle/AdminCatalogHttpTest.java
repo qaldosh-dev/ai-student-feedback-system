@@ -45,9 +45,11 @@ class AdminCatalogHttpTest {
     @MockitoBean AdminCatalogSource source;
     @Autowired MoodleCatalogJobs jobs;
     @Autowired CatalogTermRepository terms;
+    @Autowired TestCatalogRepository demo;
     @Autowired CourseOfferingRepository offerings;
 
     @BeforeEach void cleanCatalog() {
+        demo.deleteAll();
         jobs.deleteAll();
         terms.deleteAll();
         offerings.deleteAll();
@@ -55,7 +57,7 @@ class AdminCatalogHttpTest {
         teachers.deleteAll();
     }
 
-    @Test void testSemesterPreviewsLiveDataWithoutChangingTheCatalog() throws Exception {
+    @Test void testSemesterAppliesActivatesAndResetsWithoutChangingTheRealCatalog() throws Exception {
         var term = CatalogTerms.DEMO_TERM;
         var admin = user("admin").roles("ADMIN");
         var candidates = new MoodleImportMapper().map(List.of(new MoodleCourseRecord(
@@ -69,11 +71,79 @@ class AdminCatalogHttpTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.academicTerm").value(term))
                 .andExpect(jsonPath("$.changes.summary.offeringsCreated").value(1)).andReturn();
         var id = json.readTree(preview.getResponse().getContentAsString()).get("id").asString();
+        String activate = "/api/admin/catalog/terms/activate";
+        String reset = "/api/admin/catalog/terms/reset-test";
+        String browse = "/api/catalog/test-semester";
+        mvc.perform(get(browse)).andExpect(status().isNotFound());
+        mvc.perform(post(activate).param("term", term).with(admin).with(csrf())).andExpect(status().isConflict());
+        var fall = new CatalogTerm("Fall 2026", 2026, 1);
+        fall.imported = true;
+        fall.activeSlot = 1;
+        terms.saveAndFlush(fall);
+        var teacher = teachers.saveAndFlush(new kz.sdu.feedback.teacher.entity.Teacher("Real Teacher", null, 502L));
+        var course = courses.saveAndFlush(new Course("CSS 901", "Real Course"));
+        offerings.saveAndFlush(new kz.sdu.feedback.offering.entity.CourseOffering(teacher, course, "Fall 2026", null, 101L));
+        mvc.perform(post(APPLY + id).with(admin).with(csrf())).andExpect(status().isOk());
         mvc.perform(post(APPLY + id).with(admin).with(csrf())).andExpect(status().isConflict());
-        mvc.perform(post("/api/admin/catalog/terms/activate").param("term", term).with(admin).with(csrf()))
-                .andExpect(status().isNotFound());
+        mvc.perform(get(browse)).andExpect(status().isOk()).andExpect(jsonPath("$[0].teacherName").value("Demo Teacher"))
+                .andExpect(jsonPath("$[0].courseName").value("Demo Course")).andExpect(jsonPath("$[0].ownerEmail").doesNotExist());
+        mvc.perform(get("/api/catalog/terms")).andExpect(jsonPath("$[0].active").value(true))
+                .andExpect(jsonPath("$[1].imported").value(true)).andExpect(jsonPath("$[1].active").value(false));
+        mvc.perform(post(activate).param("term", term).with(admin).with(csrf())).andExpect(status().isOk());
+        mvc.perform(get("/api/catalog/terms")).andExpect(jsonPath("$[0].active").value(false))
+                .andExpect(jsonPath("$[1].active").value(true));
+        mvc.perform(get("/api/teachers").param("term", "Fall 2026")).andExpect(jsonPath("$[0].name").value("Real Teacher"));
+        mvc.perform(post(reset).with(admin)).andExpect(status().isForbidden());
+        mvc.perform(post(reset).with(user("student").roles("STUDENT")).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(post(activate).param("term", "Fall 2026").with(admin).with(csrf())).andExpect(status().isOk());
+        mvc.perform(get("/api/catalog/terms")).andExpect(jsonPath("$[0].active").value(true))
+                .andExpect(jsonPath("$[1].active").value(false));
+        mvc.perform(post(activate).param("term", term).with(admin).with(csrf())).andExpect(status().isOk());
+        mvc.perform(post(reset).with(admin).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(get(browse)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/catalog/terms")).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].active").value(true));
+        assertEquals(1, offerings.count());
+        assertEquals(1, terms.count());
+        assertEquals("Real Course", courses.findAll().getFirst().getName());
+        assertEquals("Real Teacher", teachers.findAll().getFirst().getName());
+        assertEquals(MoodleCatalogJob.Status.APPLIED, jobs.findAll().getFirst().status);
+    }
+
+    @Test void testCopySkipsConflictsReplacesRowsAndDiscardsPendingChecksOnReset() throws Exception {
+        var term = CatalogTerms.DEMO_TERM;
+        var admin = user("admin").roles("ADMIN");
+        String path = "/api/admin/catalog/preview?from=LIVE&term=Test%20semester";
+        var mapper = new MoodleImportMapper();
+        var first = mapper.map(List.of(
+                new MoodleCourseRecord("Teacher A", "ABC 101", "Writing", term, 1L, 0, "Writing", 1L),
+                new MoodleCourseRecord("Teacher B", "ABC 101", "Music", term, 2L, 0, "Music", 2L),
+                new MoodleCourseRecord("Teacher C", "ABC 102", "History", term, 3L, 0, "History", 3L)), term);
+        var second = mapper.map(List.of(
+                new MoodleCourseRecord("Teacher D", "ABC 103", "Design", term, 4L, 0, "Design", 4L)), term);
+        when(source.load(eq(AdminCatalogSource.Source.LIVE), any(CatalogTerm.class)))
+                .thenReturn(new AdminCatalogSource.Snapshot(null, 1, 3, 0, first))
+                .thenReturn(new AdminCatalogSource.Snapshot(null, 1, 1, 0, second));
+        var blocked = check(path, "admin").andReturn();
+        String id = json.readTree(blocked.getResponse().getContentAsString()).get("id").asString();
+        mvc.perform(post(APPLY + id).with(admin).with(csrf())).andExpect(status().isConflict());
+        var clean = mvc.perform(post(SKIP + id).with(admin).with(csrf())).andExpect(status().isOk()).andReturn();
+        String cleanId = json.readTree(clean.getResponse().getContentAsString()).get("id").asString();
+        mvc.perform(post(APPLY + cleanId).with(admin).with(csrf())).andExpect(status().isOk());
+        mvc.perform(get("/api/catalog/test-semester")).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].courseCode").value("ABC 102"));
+        var next = check(path, "admin").andReturn();
+        String nextId = json.readTree(next.getResponse().getContentAsString()).get("id").asString();
+        mvc.perform(post(APPLY + nextId).with(admin).with(csrf())).andExpect(status().isOk());
+        mvc.perform(get("/api/catalog/test-semester")).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].courseCode").value("ABC 103"));
+        var pending = check(path, "admin").andReturn();
+        String pendingId = json.readTree(pending.getResponse().getContentAsString()).get("id").asString();
+        mvc.perform(post("/api/admin/catalog/terms/reset-test").with(admin).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(post(APPLY + pendingId).with(admin).with(csrf())).andExpect(status().isConflict());
         assertEquals(0, offerings.count());
-        assertEquals(0, terms.count());
+        assertEquals(0, courses.count());
+        assertEquals(0, teachers.count());
     }
 
     @Test void opensNewTermWithoutReplacingHistoryAndUpdatesTheSameTermIdempotently() throws Exception {

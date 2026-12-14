@@ -78,6 +78,7 @@ export function AdminCatalogStatus({ children }: { children: ReactNode }) {
         {running && <span className="admin-catalog-spinner" aria-hidden="true" />}
         {state.source === 'SAVE' && running ? 'Saving Moodle snapshot…'
           : state.source === 'SAVE' && state.status === 'FAILED' ? 'Moodle snapshot could not be saved'
+          : state.academicTerm === 'Test semester' && state.status === 'APPLIED' ? 'Test semester history'
           : labels[state.status]}
       </Link>}
     </div>

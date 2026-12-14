@@ -52,7 +52,7 @@ export function CatalogResult({ preview, applied, busy = false, onApply, onSkip,
   const hasChanges = teachers.length + courses.length + offerings.length + nameChanges.length > 0;
   return <section className="admin-panel admin-catalog-results">
     <div className="admin-card-header">
-      <h2>{applied ? 'Catalog updated' : readOnly ? 'Saved preview' : 'Update preview'}</h2>
+      <h2>{applied ? preview.academicTerm === DEMO_TERM ? 'Test semester published' : 'Catalog updated' : readOnly ? 'Saved preview' : 'Update preview'}</h2>
       <p className="admin-muted">{preview.academicTerm && `${preview.academicTerm} · `}{preview.source === 'CACHE' ? 'Saved snapshot' : 'Live Moodle'}{preview.asOf && ' · ' + new Date(preview.asOf).toLocaleString()}</p>
     </div>
     <p className="admin-muted">{preview.pages} pages · {preview.cards} course cards · {preview.skippedCards} skipped cards · {preview.excludedRelationships} excluded teacher–course relationships</p>
@@ -77,7 +77,8 @@ export function CatalogResult({ preview, applied, busy = false, onApply, onSkip,
         Skip conflicting courses and preview again
       </button>}</div>
       : !hasChanges && !allowEmptyApply ? <p role="status">The catalog already matches the eligible source records.</p>
-      : !readOnly && !applied && preview.academicTerm !== DEMO_TERM && <div><button className="account-button admin-primary" disabled={busy} onClick={onApply}>Apply changes</button></div>}
+      : !readOnly && !applied && <div><button className="account-button admin-primary" disabled={busy || (preview.academicTerm === DEMO_TERM && !offerings.length)} onClick={onApply}>
+        {preview.academicTerm === DEMO_TERM ? 'Apply to test semester' : 'Apply changes'}</button></div>}
   </section>;
 }
 
@@ -166,7 +167,8 @@ export default function AdminCatalogPage() {
   const previewId = state?.previewId;
   const running = state?.status === 'RUNNING';
   const applied = state?.status === 'APPLIED';
-  const currentPreview = preview?.id === previewId && state?.academicTerm === term?.id ? preview : null;
+  const currentPreview = preview?.id === previewId && state?.academicTerm === term?.id
+    && !(applied && term?.id === DEMO_TERM && !term.imported) ? preview : null;
   const now = new Date();
   const schoolYear = now.getFullYear() - (now.getMonth() < 8 ? 1 : 0);
 
@@ -181,7 +183,23 @@ export default function AdminCatalogPage() {
     return () => { cancelled = true; };
   }, [applied, expireSession]);
 
+  async function resetTest() {
+    if (!window.confirm('Remove the test copy and discard its pending preview? Real semesters and check history will be kept.')) return;
+    setError(''); setBusy('Resetting the test semester…');
+    try {
+      await catalogRequest('terms/reset-test', 'POST');
+      setPreview(null);
+      setTerms(await catalogRequest<CatalogTerm[]>('terms'));
+      await refresh();
+    } catch (failure) {
+      if (failure instanceof AccountSessionExpired) expireSession();
+      else setError(failure instanceof Error ? failure.message : 'Could not reset the test semester.');
+    } finally { setBusy(''); }
+  }
+
   async function changeTerm(path: string, message: string) {
+    if (term?.id === DEMO_TERM && path.startsWith('terms/activate')
+      && !window.confirm('Show the test semester by default to all visitors? You can switch back or reset it at any time.')) return;
     setError(''); setBusy(message);
     try {
       const item = await catalogRequest<CatalogTerm>(path, 'POST');
@@ -255,11 +273,18 @@ export default function AdminCatalogPage() {
         {term?.id !== DEMO_TERM && terms.some(item => item.id === DEMO_TERM) &&
           <button className="account-button" disabled={!!busy || running}
             onClick={() => { setSelectedTerm(DEMO_TERM); setError(''); }}>Use test semester</button>}
-        {term && !term.active && term.id !== DEMO_TERM && <button type="button" className="account-button" disabled={!!busy || running}
+        {term && !term.active && (term.id !== DEMO_TERM || term.imported) && <button type="button" className="account-button" disabled={!!busy || running}
           onClick={() => void changeTerm('terms/activate?' + new URLSearchParams({ term: term.id }), 'Switching the current term…')}>Make current term</button>}
         <button className="account-button admin-primary" disabled={!term || !!busy || running} onClick={() => void run('check')}>Check for updates</button>
       </div>
-      {term?.id === DEMO_TERM && <p className="admin-muted">Preview the live Fall 2026 Moodle catalog against an empty test semester. This preview cannot change the catalog.</p>}
+      {term?.id === DEMO_TERM && <div className="admin-notice">
+        <strong>{term.active ? 'Test semester is current for all visitors' : term.imported ? 'Test semester is available to visitors' : 'Test semester · Ready to import'}</strong>
+        <p>Check live Fall 2026 Moodle data, then apply to publish a read-only copy. Each import replaces the entire test copy. Real courses and reviews stay unchanged.</p>
+        {term.imported && <div className="admin-actions">
+          <a className="account-button" href="/?term=Test+semester#teachers" target="_blank" rel="noopener noreferrer">View test catalog ↗</a>
+          <button className="account-button" disabled={!!busy || running} onClick={resetTest}>Reset test semester</button>
+        </div>}
+      </div>}
       <details><summary>Add academic term</summary>
         <form className="admin-source" onSubmit={addTerm}>
           <label>Academic start year <input type="number" name="startYear" min="2000" max="2099" defaultValue={schoolYear} required /></label>

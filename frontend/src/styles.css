@@ -123,6 +123,11 @@ h1 { font-size: clamp(30px, 3.5vw, 44px); font-weight: 650; line-height: 1.2; le
 .catalog-section { padding-top: 36px; scroll-margin-top: 24px; }
 .catalog-controls { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .65rem; margin-top: 24px; scroll-margin-top: 104px; }
 .catalog-controls:focus { outline: none; }
+.test-catalog .catalog-filter-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
+.test-catalog .catalog-filter-fields > :first-child { grid-column: auto; }
+.test-catalog summary { color: var(--primary); cursor: pointer; font-weight: 600; margin-top: 12px; }
+.test-catalog details p { border-top: 1px solid var(--border); margin: 10px 0 0; padding-top: 10px; }
+.test-catalog .course-card { border-inline-start: 4px solid var(--focus); overflow-wrap: anywhere; }
 .catalog-controls:focus-visible > .catalog-views { outline: 2px solid var(--focus); outline-offset: 3px; }
 .catalog-filter-bar {
   padding: 18px;

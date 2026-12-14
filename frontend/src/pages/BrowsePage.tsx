@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useNavigationType } from 'react-router'
 import { getCatalogTerms, getCourses, getTeachers } from '../api/catalog';
 import type { CatalogTerm, Course, Teacher } from '../api/catalog';
 import CoursesSection from '../components/CoursesSection';
+import TestSemesterCatalog from './TestSemesterCatalog';
 import TeachersSection from '../components/TeachersSection';
 import CatalogWelcome from '../components/CatalogWelcome';
 import { useAuth } from '../auth/AuthContext';
@@ -68,8 +69,21 @@ export default function BrowsePage() {
 
   useEffect(() => {
     const controller = new AbortController();
-    getCatalogTerms(controller.signal).then(setTerms).catch(() => {});
-    return () => controller.abort();
+    const loadTerms = () => getCatalogTerms(controller.signal).then(items => {
+      setTerms(items);
+      if (!items.some(item => item.id === 'Test semester')
+          && new URLSearchParams(window.location.search).get('term') === 'Test semester') {
+        const next = new URLSearchParams(window.location.search);
+        next.delete('term');
+        window.location.replace('/?' + next.toString() + window.location.hash);
+      }
+    }).catch(() => {});
+    void loadTerms();
+    window.addEventListener('focus', loadTerms);
+    return () => {
+      window.removeEventListener('focus', loadTerms);
+      controller.abort();
+    };
   }, []);
 
   function updateFilter(parameter: 'teacher' | 'course' | 'sort' | 'courseSort' | 'mySchedule' | 'term', value: string) {
@@ -88,16 +102,17 @@ export default function BrowsePage() {
   const courseSort = readCourseSort(filtersQuery.get('courseSort'));
   const term = filtersQuery.get('term') ?? '';
   const activeTerm = terms.find(item => item.active);
+  const testMode = (term || activeTerm?.id) === 'Test semester';
   const onlyFromSchedule = filtersQuery.get('mySchedule') === '1' && (studentId !== null || checking);
   const scheduleFailed = onlyFromSchedule && studentId !== null && eligibilityError === studentId;
   const waitingForSchedule = onlyFromSchedule && !studentReviews && !scheduleFailed;
   const teacherSearch = teacherQuery.trim();
   const courseSearch = courseQuery.trim();
   const searchKey = JSON.stringify([teacherSearch, courseSearch, term]);
-  const loadTeachers = useCallback((signal: AbortSignal) => getTeachers(signal, teacherSearch, courseSearch, teacherSort, term),
-    [teacherSearch, courseSearch, teacherSort, term]);
-  const loadCourses = useCallback((signal: AbortSignal) => getCourses(signal, courseSearch, teacherSearch, courseSort, term),
-    [courseSearch, teacherSearch, courseSort, term]);
+  const loadTeachers = useCallback((signal: AbortSignal) => testMode ? Promise.resolve([]) : getTeachers(signal, teacherSearch, courseSearch, teacherSort, term),
+    [teacherSearch, courseSearch, teacherSort, term, testMode]);
+  const loadCourses = useCallback((signal: AbortSignal) => testMode ? Promise.resolve([]) : getCourses(signal, courseSearch, teacherSearch, courseSort, term),
+    [courseSearch, teacherSearch, courseSort, term, testMode]);
   const teachers = useCatalogResults(searchKey, loadTeachers);
   const courses = useCatalogResults(searchKey, loadCourses);
 
@@ -209,7 +224,7 @@ export default function BrowsePage() {
           </div>
         </section>}
 
-        {studentId !== null && eligibilityError === studentId && <div className="state-message" role="status">
+        {!testMode && studentId !== null && eligibilityError === studentId && <div className="state-message" role="status">
           <p>{scheduleFailed ? 'Could not load your verified schedule. Try again or turn off the schedule filter.'
             : 'Your review actions could not be loaded. You can still browse the catalog.'}</p>
           <button type="button" onClick={() => setEligibilityAttempt(value => value + 1)}>Try again</button>
@@ -221,14 +236,16 @@ export default function BrowsePage() {
           </nav>
           {terms.length > 0 && <label className="catalog-term-filter">Academic term
             <select value={term} onChange={event => updateFilter('term', event.target.value)}>
-              <option value="">{activeTerm ? `${activeTerm.label} · Current` : 'All terms'}</option>
-              {terms.filter(item => !item.active || item.id === term).map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-              {activeTerm && <option value="all">All terms</option>}
+              {(!activeTerm || activeTerm.id !== term) && <option value="">{activeTerm ? `${activeTerm.label} · Current` : 'All terms'}</option>}
+              {terms.filter(item => !item.active || item.id === term).map(item => <option key={item.id} value={item.id}>{item.label}{item.active ? ' · Current' : ''}</option>)}
+              {activeTerm && <option value="all">{terms.some(item => item.id === 'Test semester') ? 'All real terms' : 'All terms'}</option>}
             </select>
           </label>}
         </div>
         <div className="catalog-results-region">
-          {!showingCourses ? <TeachersSection
+          {testMode ? <TestSemesterCatalog courses={showingCourses} teacher={teacherQuery} course={courseQuery}
+            onTeacher={value => updateFilter('teacher', value)} onCourse={value => updateFilter('course', value)} />
+          : !showingCourses ? <TeachersSection
             browseReturn={browseReturn}
             onOpenCard={onOpenCard}
             relationships={highlights.teachers}
@@ -267,7 +284,7 @@ export default function BrowsePage() {
             onQueryChange={value => updateFilter('course', value)}
             onRetry={courses.retry}
           />}
-          {total > BATCH_SIZE && <div className="catalog-progress">
+          {!testMode && total > BATCH_SIZE && <div className="catalog-progress">
             <span role="status">
               {visibleCount < total ? `Showing ${visibleCount} of ${total} ${catalogLabel}` : `All ${catalogLabel} loaded`}
             </span>

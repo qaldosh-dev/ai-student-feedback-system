@@ -15,13 +15,21 @@ public class CatalogTerms {
     static final String DEMO_TERM = "Test semester";
     private final CatalogTermRepository repository;
 
-    CatalogTerms(CatalogTermRepository repository) { this.repository = repository; }
+    private final TestCatalogRepository demo;
+
+    CatalogTerms(CatalogTermRepository repository, TestCatalogRepository demo) {
+        this.repository = repository;
+        this.demo = demo;
+    }
 
     List<Term> list(boolean publicOnly) {
+        var copy = demo.findStateById(TestCatalog.ID);
+        boolean current = copy.isPresent() && copy.get().active();
         var terms = repository.findAllByOrderByStartYearDescTermNumberDesc().stream()
-                .filter(term -> !publicOnly || term.visible()).map(CatalogTerms::view);
-        return publicOnly ? terms.toList() : Stream.concat(terms,
-                Stream.of(new Term(DEMO_TERM, DEMO_TERM, false, false))).toList();
+                .filter(term -> !publicOnly || term.visible()).map(CatalogTerms::view)
+                .map(t -> current && t.active() ? new Term(t.id(), t.label(), t.imported(), false) : t);
+        if (publicOnly && copy.isEmpty()) return terms.toList();
+        return Stream.concat(terms, Stream.of(new Term(DEMO_TERM, DEMO_TERM, copy.isPresent(), current))).toList();
     }
 
     Term create(int startYear, int termNumber) {
@@ -37,7 +45,15 @@ public class CatalogTerms {
 
     @Transactional
     Term activate(String id) {
+        // Keep the real active slot intact so resetting a demonstration restores it.
+        if (DEMO_TERM.equals(id)) {
+            var copy = demo.findById(TestCatalog.ID).orElseThrow(() ->
+                    new ResponseStatusException(HttpStatus.CONFLICT, "Apply the test semester first."));
+            copy.active = true;
+            return new Term(DEMO_TERM, DEMO_TERM, true, true);
+        }
         var selected = require(id);
+        demo.findById(TestCatalog.ID).ifPresent(copy -> copy.active = false);
         selected.published = true;
         if (selected.activeSlot == null) {
             repository.findByActiveSlot(1).ifPresent(previous -> {

@@ -82,6 +82,16 @@ public class MoodleCatalogImportService {
     }
 
     private Plan plan(MoodleImportMapper.Result candidates, boolean manageDisplayNames) {
+        return plan(candidates, manageDisplayNames, teachers.findAll(), courses.findAll(), offerings.findAll());
+    }
+
+    Changes previewTestCopy(MoodleImportMapper.Result candidates) {
+        // Only connected teachers and courses are shown in the public test copy.
+        return plan(candidates.withoutCourses(java.util.Set.of()), true, List.of(), List.of(), List.of()).changes();
+    }
+
+    private Plan plan(MoodleImportMapper.Result candidates, boolean manageDisplayNames,
+                      List<Teacher> existingTeachers, List<Course> existingCourses, List<CourseOffering> existingOfferings) {
         var conflicts = new ArrayList<String>();
         var conflictingCourseCodes = new TreeSet<String>();
         if (!candidates.teacherConflicts().isEmpty()) conflicts.add("Unresolved teacher IDs: " + candidates.teacherConflicts().keySet());
@@ -102,9 +112,6 @@ public class MoodleCatalogImportService {
                 .anyMatch(MoodleImportMapper.Review::hasConflictingSourceKey)) {
             conflicts.add("A Moodle offering identifies more than one course code.");
         }
-        var existingTeachers = teachers.findAll();
-        var existingCourses = courses.findAll();
-        var existingOfferings = offerings.findAll();
         Map<Long, Teacher> teacherBySourceId = new LinkedHashMap<>();
         for (var t : existingTeachers) if (t.getMoodleTeacherId() != null) teacherBySourceId.put(t.getMoodleTeacherId(), t);
         Map<String, Course> courseByCode = new LinkedHashMap<>();

@@ -9,6 +9,28 @@ const server = await createServer({ root: fileURLToPath(new URL('../', import.me
   server: { middlewareMode: true }, appType: 'custom', logLevel: 'silent' });
 after(() => server.close());
 const { CatalogResult } = await server.ssrLoadModule('/src/pages/AdminCatalogPage.tsx');
+const { groupTestRows } = await server.ssrLoadModule('/src/pages/TestSemesterCatalog.tsx');
+
+test('test semester groups by teacher identity and course code and filters both fields', () => {
+  const rows = [
+    { teacherId: 1, teacherName: 'Alex', courseCode: 'CSS 101', courseName: 'Design' },
+    { teacherId: 2, teacherName: 'Alex', courseCode: 'CSS 101', courseName: 'Design' },
+    { teacherId: 1, teacherName: 'Alex', courseCode: 'CSS 102', courseName: 'History' },
+  ];
+  assert.equal(groupTestRows(rows, false, '', '').length, 2);
+  assert.equal(groupTestRows(rows, true, 'alex', '101')[0][1].links.length, 2);
+  assert.equal(groupTestRows(rows, false, 'al', 'hist').length, 1);
+  assert.equal(groupTestRows(rows, false, 'other', '101').length, 0);
+});
+
+test('test publication is explicitly labeled and unavailable from history', () => {
+  const preview = { academicTerm: 'Test semester', source: 'LIVE', skippedCourseCodes: [],
+    changes: { teachers: [], courses: [], offerings: ['Demo offering'], nameChanges: [], summary } };
+  const renderTest = props => renderToStaticMarkup(createElement(CatalogResult, { preview, ...props }));
+  assert.match(renderTest({}), /Apply to test semester/);
+  assert.doesNotMatch(renderTest({ readOnly: true }), /Apply to test semester/);
+  assert.match(renderTest({ applied: true }), /Test semester published/);
+});
 const summary = { teachersReused: 1, coursesReused: 1, offeringsReused: 1, conflicts: [] };
 function render(fields = {}, applied = false, skippedCourseCodes = [], readOnly = false) {
   const changes = { teachers: [], courses: [], offerings: [], nameChanges: [], conflictingCourseCodes: [], summary, ...fields };

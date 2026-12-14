@@ -170,6 +170,63 @@ class MoodleCatalogParserTest {
         }
     }
 
+    @Test
+    void formattingVariantsResolveToOneCourseWithoutLosingOfferingIdentities() {
+        String titles = identifiedCard(1382, 1997, "TFL 207 Academic Writing (C1) ( Saule Burbekova)", "Saule Burbekova")
+                + identifiedCard(1140, 877, "TFL 207 Academic Writing (C1) (Alina Fazilova))", "Alina Fazilova")
+                + identifiedCard(1780, 620, "MDE 172 Philosophy (Zhasmin Bazarbay)EDU", "Zhasmin Bazarbay")
+                + identifiedCard(1766, 620, "MDE 172 Philosophy (Zhasmin Bazarbay)KZ", "Zhasmin Bazarbay");
+        var parsed = parser.parse(page(titles));
+        var mapped = new MoodleImportMapper().map(parsed.records());
+        assertEquals(List.of("Academic Writing (C1)", "Philosophy"),
+                mapped.courses().stream().map(MoodleImportMapper.CourseCandidate::name).toList());
+        assertEquals(4, mapped.offerings().size());
+        assertEquals(0, mapped.courseConflicts().size());
+        assertEquals("TFL 207 Academic Writing (C1) (Alina Fazilova))", parsed.records().get(1).sourceTitle());
+    }
+
+    @Test
+    void conflictingPeopleAndDifferentProgramsStillRequireReview() {
+        var parsed = parser.parse(page(
+                identifiedCard(1111, 1059, "SDS 101 Calculus 1 (Madina Ostemirova)", "Nurzhainar Rassayeva")
+                + identifiedCard(825, 1005, "SDS 101 Calculus 1 (Aiman Shakulikova)", "Aiman Shakulikova")
+                + identifiedCard(1719, 2161, "IBCTL 201 IB PYP (Primary Year Program)", "Teacher A")
+                + identifiedCard(438, 1357, "IBCTL 201 IB MYP (Middle Year Program)", "Teacher B")));
+        var mapped = new MoodleImportMapper().map(parsed.records());
+        assertEquals(java.util.Set.of("SDS 101", "IBCTL 201"), mapped.courseConflicts().keySet());
+        assertEquals(0, mapped.offerings().size());
+        assertEquals(4, mapped.reviews().size());
+    }
+
+    @Test
+    void recoversCodeOnlyWhenBothEndsRepeatTheSingleContact() {
+        String title = "Bota KHASSEN KZL 133 Phonetics (Bota Khassen)";
+        var parsed = parser.parse(page(card(title, "Bota Khassen")
+                + card(title, "Other Person") + card(title, "Bota Khassen", "Other Person")
+                + card("Bota KHASSEN KZL 133 Phonetics (Other Person)", "Bota Khassen")));
+        assertEquals(3, parsed.skipped().size());
+        var record = parsed.records().getFirst();
+        assertEquals("KZL 133", record.courseCode());
+        assertEquals("Phonetics", record.courseName());
+        assertEquals(title, record.sourceTitle());
+    }
+
+    @Test
+    void preservesUnknownTagsNestedQualifiersAndUnmatchedNames() {
+        for (String name : List.of("Philosophy EDU", "Philosophy (Other)EDU", "Philosophy (Teacher A)XYZ",
+                "Writing (Advanced (C1))", "Writing (Seminar (Teacher A))", "Writing (Teacher A)))")) {
+            assertEquals(name, parser.parse(page(card("ABC 123 " + name, "Teacher A"))).records().getFirst().courseName());
+        }
+        var multiple = parser.parse(page(card("ABC 123 Writing (C1) ( Teacher A ) (ӘЛИЯ Б.) RU", "Teacher A", "Әлия Б.")));
+        assertEquals("Writing (C1)", multiple.records().getFirst().courseName());
+        assertEquals(2, multiple.records().size());
+    }
+
+    private String identifiedCard(long courseId, long teacherId, String title, String teacher) {
+        return card(title, teacher).replace("data-course-id='1'", "data-course-id='" + courseId + "'")
+                .replace("<a class=", "<a href='/user/profile.php?id=" + teacherId + "' class=");
+    }
+
     private String page(String cards) {
         return "<header id='page-header'><h1>Fall 2026 (2026-2027)</h1></header>"
                 + "<div class='courses category-browse-4'>" + cards + "</div>";

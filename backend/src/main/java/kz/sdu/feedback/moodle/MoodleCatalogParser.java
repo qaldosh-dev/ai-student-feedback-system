@@ -69,19 +69,27 @@ public class MoodleCatalogParser {
                 cleanTitle.select(".sr-only").remove();
                 sourceTitle = cleanTitle.text();
             }
+            boolean missingBlock = title == null || summary == null || !summary.hasClass("rui-course-card-text");
+            var teachers = missingBlock ? List.<TeacherContact>of() : summary.select(
+                            ".rui-card-course-contacts a.rui-card-contact.rui-user-Учитель")
+                    .stream().map(contact -> readTeacher(contact, entry, warnings))
+                    .filter(contact -> !contact.name().isBlank()).distinct().toList();
             var match = COURSE_TITLE.matcher(sourceTitle);
+            // Some cards repeat the same contact before the code and after the title.
+            if (!match.matches() && teachers.size() == 1) {
+                String contact = Pattern.quote(teachers.getFirst().name());
+                var repeated = Pattern.compile("(?iu)^" + contact + "\\s+(.+\\(\\s*" + contact + "\\s*\\))$")
+                        .matcher(sourceTitle);
+                if (repeated.matches()) match = COURSE_TITLE.matcher(repeated.group(1));
+            }
             String rawCode = match.matches() ? match.group(1) + " " + match.group(2) : "";
             String code = rawCode.toUpperCase(Locale.ROOT);
             String name = match.matches() ? match.group(3) : "";
-            if (title == null || summary == null || !summary.hasClass("rui-course-card-text")) {
+            if (missingBlock) {
                 skipped.add(entry + "missing title or contact block");
                 sourceCards.add(new SourceCard(moodleId, sourcePage, sourceTitle, rawCode, code, name, 0, "missing title or contact block"));
                 continue;
             }
-            var teachers = summary.select(
-                            ".rui-card-course-contacts a.rui-card-contact.rui-user-Учитель")
-                    .stream().map(contact -> readTeacher(contact, entry, warnings))
-                    .filter(contact -> !contact.name().isBlank()).distinct().toList();
             if (teachers.isEmpty()) {
                 skipped.add(entry + "no named teacher in public contacts");
                 sourceCards.add(new SourceCard(moodleId, sourcePage, sourceTitle, rawCode, code, name, 0, "no named teacher in public contacts"));
@@ -92,10 +100,7 @@ public class MoodleCatalogParser {
                 sourceCards.add(new SourceCard(moodleId, sourcePage, sourceTitle, rawCode, code, name, teachers.size(), "unrecognized course code/name"));
                 continue;
             }
-            // Strip only suffixes matching actual contacts, not subject qualifiers in parentheses.
-            String teacherNames = teachers.stream().map(TeacherContact::name).map(Pattern::quote).collect(Collectors.joining("|"));
-            name = name.replaceFirst("(?i)(?:\\s*\\((?:" + teacherNames
-                    + ")\\))+(?:\\s*(?:KZ|RU|EN))?$", "").strip();
+            name = removeContactSuffix(name, teachers);
             for (var correction : REVIEWED_SUFFIXES) {
                 if (Long.valueOf(correction.courseId()).equals(moodleId)
                         && correction.code().equals(code) && correction.originalName().equals(name)
@@ -118,6 +123,24 @@ public class MoodleCatalogParser {
         }
         return new ParseResult(List.copyOf(records), List.copyOf(skipped),
                 List.copyOf(warnings), cards.size(), Set.copyOf(courseIds), List.copyOf(sourceCards));
+    }
+
+    private String removeContactSuffix(String name, List<TeacherContact> teachers) {
+        String contacts = teachers.stream().map(TeacherContact::name)
+                .map(Pattern::quote).collect(Collectors.joining("|"));
+        // Tags belong to a trailing contact only. Preserve academic qualifiers such as (C1).
+        var suffix = Pattern.compile("(?iu)\\(\\s*(?:" + contacts + ")\\s*\\)"
+                + "(\\))?(?:\\s*(?:KZ|RU|EN|EDU))?$");
+        var match = suffix.matcher(name);
+        while (match.find()) {
+            String subject = name.substring(0, match.start()).strip();
+            // Accept a stray ')' only if it does not close a parenthesis in the subject.
+            if (match.group(1) != null && subject.chars().filter(c -> c == '(').count()
+                    != subject.chars().filter(c -> c == ')').count()) break;
+            name = subject;
+            match.reset(name);
+        }
+        return name;
     }
 
     private TeacherContact readTeacher(Element contact, String entry, List<String> warnings) {

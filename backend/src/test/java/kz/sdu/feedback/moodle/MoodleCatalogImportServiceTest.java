@@ -117,6 +117,10 @@ class MoodleCatalogImportServiceTest {
 
     @Test void unexpectedSourceConflictAbortsTheEntireBatch() {
         var candidates = map(record(10, 1, "A", "CSS 114", "Programming"), record(11, 2, "B", "CSS 114", "Physics"));
+        var preview = service.previewChanges(candidates);
+        assertEquals(List.of("CSS 114"), preview.conflictingCourseCodes());
+        assertEquals(List.of("CSS 114 has different titles in Moodle. Examples: 'Programming' (Moodle #10, contact: A)"
+                + " and 'Physics' (Moodle #11, contact: B)"), preview.summary().conflicts());
         assertThrows(IllegalStateException.class, () -> service.importApproved(candidates));
         assertEquals(0, teachers.count());
     }

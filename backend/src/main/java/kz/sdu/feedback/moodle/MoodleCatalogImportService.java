@@ -86,8 +86,17 @@ public class MoodleCatalogImportService {
         var conflictingCourseCodes = new TreeSet<String>();
         if (!candidates.teacherConflicts().isEmpty()) conflicts.add("Unresolved teacher IDs: " + candidates.teacherConflicts().keySet());
         if (candidates.courseConflicts().keySet().stream().anyMatch(code -> !code.equals("IBCTL 201"))) {
-            conflicts.add("Unexpected source course conflicts: " + candidates.courseConflicts().keySet());
             conflictingCourseCodes.addAll(candidates.courseConflicts().keySet());
+            for (String code : conflictingCourseCodes) {
+                var examples = new LinkedHashMap<String, String>();
+                for (var record : candidates.courseConflicts().get(code)) {
+                    examples.putIfAbsent(MoodleImportMapper.normalizedName(record.courseName()),
+                            "'" + record.courseName() + "' (Moodle #" + record.moodleCourseId()
+                                    + ", contact: " + record.teacherName() + ")");
+                    if (examples.size() == 2) break;
+                }
+                conflicts.add(code + " has different titles in Moodle. Examples: " + String.join(" and ", examples.values()));
+            }
         }
         if (manageDisplayNames && candidates.reviews().stream()
                 .anyMatch(MoodleImportMapper.Review::hasConflictingSourceKey)) {
